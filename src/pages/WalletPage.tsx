@@ -8,6 +8,7 @@ import { avalancheClient, errorText } from '../lib/avalanche/client';
 import { scanWallet } from '../lib/avalanche/wallet';
 import { analyseSolana } from '../lib/solana/inspect';
 import { rpcFor } from '../lib/chains';
+import { friendlyChainError } from '../lib/api';
 import { detectNetwork, shortAddress } from '../lib/validate';
 import type { Address } from 'viem';
 import type { Network, WalletIntel } from '../lib/types';
@@ -63,7 +64,7 @@ export default function WalletPage() {
           });
         }
       } catch (e) {
-        if (!cancelled) setState({ kind: 'error', message: errorText(e) });
+        if (!cancelled) setState({ kind: 'error', message: friendlyChainError(errorText(e)) });
       }
     })();
 
@@ -119,7 +120,7 @@ export default function WalletPage() {
           {state.kind === 'loading' && (
             <Card><div className="flex items-center gap-3 text-sm text-muted py-6 justify-center"><Spinner /> {state.progress ?? 'Loading wallet data…'}</div></Card>
           )}
-          {state.kind === 'error' && <ErrorBanner message={`Could not load this wallet: ${state.message}. Check the RPC endpoint and try again.`} />}
+          {state.kind === 'error' && <ErrorBanner message={`Could not load this wallet. ${state.message}`} />}
           {state.kind === 'contract' && (
             <Card><EmptyState icon={<NetworkIcon size={22} />} title="Not a wallet" action={<Link to="/" className="btn btn-secondary h-9">Investigate it instead</Link>}>{state.message}</EmptyState></Card>
           )}

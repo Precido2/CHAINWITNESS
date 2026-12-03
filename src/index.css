@@ -37,6 +37,13 @@
     border-radius: 0.5rem;
   }
   .tabular { font-variant-numeric: tabular-nums; }
+
+  /* Soft, low-opacity glow for titles and the score. Used sparingly: page titles and the verdict number only. */
+  .text-glow { text-shadow: 0 0 28px rgba(240, 90, 54, 0.28); }
+  .text-glow-accent { text-shadow: 0 0 22px rgba(240, 90, 54, 0.45); }
+  .text-glow-ok { text-shadow: 0 0 22px rgba(60, 207, 124, 0.35); }
+  .text-glow-warn { text-shadow: 0 0 22px rgba(242, 178, 51, 0.35); }
+  .text-glow-bad { text-shadow: 0 0 22px rgba(240, 82, 79, 0.4); }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
 
   /* Buttons. One primary per view. */

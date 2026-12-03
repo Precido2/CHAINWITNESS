@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { apiAvailable, API_MISSING_MESSAGE } from '../lib/api';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, X } from 'lucide-react';
 import RpcSettings from '../components/RpcSettings';
@@ -18,6 +19,15 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [history] = useState<Investigation[]>(() => loadInvestigations());
+  const [apiUp, setApiUp] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    apiAvailable().then((r) => live && setApiUp(r.ok));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const latest = history[0];
   const latestFindings = useMemo(() => {
@@ -67,7 +77,13 @@ export default function Dashboard() {
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_280px]">
       <div className="min-w-0 space-y-10">
         <section aria-labelledby="start-heading">
-          <h1 id="start-heading" className="text-2xl font-semibold tracking-tight">Investigate an address</h1>
+          <h1 id="start-heading" className="text-glow text-3xl font-semibold tracking-tight sm:text-4xl">Investigate an address</h1>
+          {apiUp === false && (
+            <div role="status" className="mt-5 rounded-md border border-warn/40 bg-warn/5 px-4 py-3 text-sm">
+              <div className="font-medium text-text">API offline</div>
+              <p className="mt-1 text-muted">{API_MISSING_MESSAGE}</p>
+            </div>
+          )}
           <p className="mt-1.5 text-sm text-muted">
             Enter a token, contract or wallet. Checks run against public chain data, and each result shows its source and status.
           </p>

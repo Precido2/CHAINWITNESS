@@ -12,7 +12,7 @@ const LINKS = [
 export default function Layout() {
   return (
     <div className="min-h-full flex flex-col">
-      <header className="sticky top-0 z-20 border-b border-line bg-bg/95 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-line bg-bg/95 backdrop-blur after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-px after:h-px after:opacity-80 after:[background:linear-gradient(90deg,transparent,rgba(240,90,54,0.7),transparent)] relative">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-8 px-4 sm:px-6 lg:px-8">
           <NavLink to="/" className="shrink-0" aria-label="ChainWitness home">
             <Wordmark />

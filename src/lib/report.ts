@@ -1,59 +1,198 @@
+import { formatAmount, yesNo } from './format';
+import { shortAddress } from './validate';
 import type { Investigation } from './types';
 
-const NETWORK_NAME = { avalanche: 'Avalanche C-Chain', solana: 'Solana' } as const;
+export interface ReportField {
+  label: string;
+  value: string;
+}
 
-/** Renders an investigation as a Markdown report. Used for export and copy. */
-export function toMarkdown(inv: Investigation): string {
-  const lines: string[] = [];
-  const demo = inv.kind === 'demo' ? ' (DEMO — synthetic data)' : '';
-  lines.push(`# ChainWitness report${demo}`, '');
-  lines.push(`- **Address:** \`${inv.address}\``);
-  lines.push(`- **Network:** ${NETWORK_NAME[inv.network]}`);
-  lines.push(`- **Timestamp:** ${inv.finishedAt ?? inv.startedAt}`);
-  lines.push(`- **Classification:** ${inv.addressType}`);
-  if (inv.rpcUrl) lines.push(`- **RPC used:** ${inv.rpcUrl}`);
-  lines.push('', `## Risk score: ${inv.risk.score}/100 (${inv.risk.rating})`, `Coverage: ${Math.round(inv.risk.coverage * 100)}% of checks returned evidence.`, '');
-  lines.push('This is an indicator, not a guarantee. It is not a verdict that the project is safe or a scam.', '');
-  lines.push('| Category | Points | Max | Evidence | Unavailable |', '|---|---|---|---|---|');
-  for (const b of inv.risk.breakdown) lines.push(`| ${b.label} | ${b.points} | ${b.weight} | ${b.evaluated} | ${b.unavailable} |`);
-  if (inv.risk.notes.length) {
-    lines.push('', '### Notes');
-    for (const n of inv.risk.notes) lines.push(`- ${n}`);
+export interface ReportSection {
+  id: string;
+  title: string;
+  fields?: ReportField[];
+  lines?: string[];
+}
+
+export interface Report {
+  title: string;
+  subtitle: string;
+  sections: ReportSection[];
+}
+
+const NETWORK_NAME = { avalanche: 'Avalanche C-Chain', solana: 'Solana' } as const;
+const ZERO = '0x0000000000000000000000000000000000000000';
+
+function when(iso: string) {
+  return new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
+}
+
+/** Builds the report once. Plain text, the on-page view and downloads all read from this. */
+export function buildReport(inv: Investigation): Report {
+  const c = inv.contract;
+  const tokenName = c?.name && c?.symbol ? `${c.name} (${c.symbol})` : c?.symbol ?? c?.name;
+  const title = tokenName ? `${tokenName} report` : `${inv.addressType} report`;
+  const subtitle = `${inv.address} on ${NETWORK_NAME[inv.network]}`;
+  const sections: ReportSection[] = [];
+
+  sections.push({
+    id: 'overview',
+    title: 'Overview',
+    fields: [
+      { label: 'Address', value: inv.address },
+      { label: 'Network', value: NETWORK_NAME[inv.network] },
+      { label: 'Classification', value: inv.addressType },
+      { label: 'Checked', value: when(inv.finishedAt ?? inv.startedAt) },
+      ...(inv.rpcUrl ? [{ label: 'RPC endpoint', value: inv.rpcUrl }] : []),
+      ...(inv.kind === 'demo' ? [{ label: 'Data', value: 'Synthetic demo. Not a real investigation.' }] : []),
+    ],
+  });
+
+  sections.push({
+    id: 'score',
+    title: 'Risk score',
+    fields: [
+      { label: 'Score', value: `${inv.risk.score} of 100 (${inv.risk.rating})` },
+      { label: 'Checks with evidence', value: `${Math.round(inv.risk.coverage * 100)}%` },
+      ...inv.risk.breakdown.map((b) => ({
+        label: b.label,
+        value: `${b.points} of ${b.weight}${b.unavailable ? `, ${b.unavailable} not verified` : ''}`,
+      })),
+    ],
+    lines: [
+      'An indicator from visible rules, not a guarantee. It does not say a project is safe or a scam.',
+      ...inv.risk.notes,
+    ],
+  });
+
+  sections.push({ id: 'summary', title: 'Summary', lines: [inv.summary] });
+
+  if (c) {
+    const supply =
+      c.totalSupply !== undefined && c.decimals !== undefined ? formatAmount(c.totalSupply, c.decimals) : c.totalSupply ?? 'Not checked';
+    sections.push({
+      id: 'contract',
+      title: 'Contract',
+      fields: [
+        { label: 'Name', value: c.name ?? 'Not exposed' },
+        { label: 'Symbol', value: c.symbol ?? 'Not exposed' },
+        { label: 'Decimals', value: c.decimals !== undefined ? String(c.decimals) : 'Not exposed' },
+        { label: 'Total supply', value: supply },
+        { label: 'Bytecode size', value: `${c.bytecodeSize} bytes` },
+        {
+          label: 'Owner',
+          value: !c.owner ? 'Not exposed' : c.owner.toLowerCase() === ZERO ? 'Renounced (zero address)' : c.owner,
+        },
+        { label: 'Paused', value: c.paused === undefined ? 'Not exposed' : yesNo(c.paused) },
+        { label: 'Upgradeable proxy', value: yesNo(c.isProxy, 'Not checked') + (c.implementation ? ` (implementation ${c.implementation})` : '') },
+        {
+          label: 'Privileged functions',
+          value: c.detectedPrivileges.length ? c.detectedPrivileges.join(', ') : 'None of the scanned signatures matched',
+        },
+      ],
+    });
   }
-  lines.push('', '## Summary', inv.summary, '');
-  if (inv.contract) {
-    const c = inv.contract;
-    lines.push('## Contract info');
-    lines.push(`- Name / symbol: ${c.name ?? '—'} / ${c.symbol ?? '—'}`, `- Decimals: ${c.decimals ?? '—'}`, `- Total supply: ${c.totalSupply ?? '—'}`);
-    lines.push(`- Owner: ${c.owner ?? '—'}`, `- Paused: ${c.paused ?? '—'}`, `- Proxy: ${c.isProxy ?? '—'}${c.implementation ? ` (implementation ${c.implementation})` : ''}`, '');
-  }
-  if (inv.findings.length) {
-    lines.push('## Findings');
-    for (const f of inv.findings) lines.push(`- **[${f.status}] ${f.title}** (${f.severity}): ${f.detail}${f.value ? ` Value: \`${f.value}\`` : ''}`);
-    lines.push('');
-  }
+
+  sections.push({
+    id: 'findings',
+    title: 'Findings',
+    lines: inv.findings.length
+      ? inv.findings.flatMap((f) => [
+          `${f.title}  [${f.status}, ${f.severity}]`,
+          `    ${f.detail}`,
+          ...(f.value ? [`    Value: ${f.value}`] : []),
+        ])
+      : ['No findings were returned.'],
+  });
+
   if (inv.liquidity) {
-    lines.push('## Liquidity', `Status: ${inv.liquidity.status}. ${inv.liquidity.note}`, '');
+    sections.push({
+      id: 'liquidity',
+      title: 'Liquidity',
+      fields: [
+        { label: 'Status', value: inv.liquidity.status },
+        ...inv.liquidity.pools.map((p) => {
+          const pool = p as { dex: string; pair: string; reserveQuote: string };
+          return { label: pool.dex, value: `${pool.pair}, ${formatAmount(pool.reserveQuote, 18, 2)} WAVAX reserve` };
+        }),
+      ],
+      lines: [inv.liquidity.note],
+    });
   }
+
   if (inv.holders) {
-    lines.push('## Holders', `Method: ${inv.holders.method} (${inv.holders.status})`);
-    for (const h of inv.holders.top) lines.push(`- \`${h.address}\`: ${h.percent}%`);
-    lines.push('');
+    sections.push({
+      id: 'holders',
+      title: 'Holders',
+      fields: inv.holders.top.map((h, i) => ({ label: `Holder ${i + 1}`, value: `${h.address}, ${h.percent}%` })),
+      lines: [inv.holders.method],
+    });
   }
+
   if (inv.wallet) {
-    lines.push('## Wallet intel', `- Balance: ${inv.wallet.balanceNative}`, `- Nonce: ${inv.wallet.nonce}`, `- Scanned blocks: ${inv.wallet.scanFromBlock}–${inv.wallet.scanFromBlock + inv.wallet.blocksScanned - 1}`);
-    if (inv.wallet.fundingSource) lines.push(`- Earliest inbound in window: \`${inv.wallet.fundingSource}\``);
-    for (const t of inv.wallet.transactions.slice(0, 50)) lines.push(`- ${t.direction} \`${t.hash}\` block ${t.blockNumber}`);
-    lines.push('');
+    sections.push({
+      id: 'wallet',
+      title: 'Wallet',
+      fields: [
+        { label: 'Balance', value: `${Number(inv.wallet.balanceNative).toFixed(4)} ${inv.network === 'avalanche' ? 'AVAX' : 'SOL'}` },
+        { label: 'Transactions in window', value: String(inv.wallet.transactions.length) },
+        ...(inv.wallet.fundingSource ? [{ label: 'Earliest inbound in window', value: inv.wallet.fundingSource }] : []),
+      ],
+    });
   }
-  lines.push('## Unavailable checks');
-  if (inv.unavailable.length === 0) lines.push('None.');
-  for (const u of inv.unavailable) lines.push(`- **${u.title}:** ${u.reason}`);
-  lines.push('', '## Technical evidence');
-  for (const f of inv.findings) if (f.evidence.length) lines.push(`- ${f.title}: ${f.evidence.join('; ')}`);
-  lines.push('', '## Next steps');
-  lines.push('- Check whether privileged owner/admin accounts are multisigs or timelocks.', '- Review the upgrade path and who can upgrade the proxy, if any.', '- Verify liquidity on the DEX yourself and check whether it is locked.', '- Check holder distribution on a block explorer with a full index.', '- Consider the original source code and audits. This report does not replace them.');
-  return lines.join('\n');
+
+  sections.push({
+    id: 'unverified',
+    title: 'Not verified',
+    fields: inv.unavailable.length ? inv.unavailable.map((u) => ({ label: u.title, value: u.reason })) : undefined,
+    lines: inv.unavailable.length ? undefined : ['Every check returned evidence.'],
+  });
+
+  const withEvidence = inv.findings.filter((f) => f.evidence.length > 0);
+  if (withEvidence.length) {
+    sections.push({
+      id: 'evidence',
+      title: 'Technical evidence',
+      fields: withEvidence.map((f) => ({ label: f.title, value: f.evidence.join('; ') })),
+    });
+  }
+
+  sections.push({
+    id: 'next',
+    title: 'Next steps',
+    lines: [
+      'Check whether privileged owner or admin accounts are multisigs or timelocks.',
+      'Review who can upgrade any proxy, and whether upgrades are delayed.',
+      'Confirm the liquidity pools on the exchange, and whether LP tokens are locked or burned.',
+      'Check the holder distribution on a block explorer with a full index.',
+      'Read the source code and any audits. This report does not replace them.',
+    ],
+  });
+
+  return { title, subtitle, sections };
+}
+
+/** Plain text with no markup. Safe to paste into a document or ticket. */
+export function toPlainText(r: Report): string {
+  const out: string[] = [];
+  const pad = Math.min(
+    24,
+    Math.max(12, ...r.sections.flatMap((s) => (s.fields ?? []).map((f) => f.label.length))),
+  );
+  out.push(r.title, r.subtitle, '');
+  for (const s of r.sections) {
+    out.push(s.title.toUpperCase(), '-'.repeat(s.title.length), '');
+    for (const f of s.fields ?? []) out.push(`${f.label.padEnd(pad)}  ${f.value}`);
+    if (s.fields?.length && s.lines?.length) out.push('');
+    for (const l of s.lines ?? []) out.push(l);
+    out.push('');
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+}
+
+export function reportFileName(inv: Investigation): string {
+  const base = inv.kind === 'demo' ? 'sample' : shortAddress(inv.address).replace(/[^a-zA-Z0-9]/g, '');
+  return `chainwitness-${base}`;
 }
 
 export function downloadText(filename: string, content: string, type = 'text/plain') {

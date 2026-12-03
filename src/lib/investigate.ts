@@ -1,5 +1,7 @@
 import type { Address } from 'viem';
 import { rpcFor } from './chains';
+import { formatAmount, sentence } from './format';
+import { friendlyChainError } from './api';
 import { avalancheClient, errorText } from './avalanche/client';
 import { analyseContract } from './avalanche/inspect';
 import { scanWallet } from './avalanche/wallet';
@@ -89,7 +91,7 @@ export async function investigate(
       category: 'classification',
       status: 'Verified',
       severity: 'info',
-      value: `${Number(balance) / 1e18} AVAX`,
+      value: `${formatAmount(balance, 18)} AVAX balance`,
       evidence: ['eth_getCode', 'eth_getBalance'],
     });
     step('Detect address type', 'done');
@@ -104,7 +106,13 @@ export async function investigate(
       liquidity = { pools: a.pools, status: a.liquidityStatus, note: a.liquidityNote };
       if (contract.name || contract.symbol) addressType = 'Token';
       step('Fetch contract data and run permission checks', 'done');
-      summary = `${contract.symbol ? `${contract.name ?? contract.symbol} (${contract.symbol})` : 'Contract'} on Avalanche C-Chain. ${contract.owner ? (contract.owner.toLowerCase() === '0x0000000000000000000000000000000000000000' ? 'Ownership is renounced.' : `Owner account ${contract.owner} is active.`) : 'No owner() found.'} ${contract.isProxy ? 'It is an upgradeable proxy.' : ''} ${contract.detectedPrivileges.length ? `Privileged functions detected in bytecode: ${contract.detectedPrivileges.join(', ')}.` : 'No privileged functions matched the scanned selectors.'} Liquidity: ${liquidity.note}`;
+      summary = sentence([
+        contract.symbol ? `${contract.name ?? contract.symbol} (${contract.symbol}) is a token on Avalanche C-Chain.` : "This contract is on Avalanche C-Chain.",
+        !contract.owner ? "No owner() function was found." : contract.owner.toLowerCase() === "0x0000000000000000000000000000000000000000" ? "Ownership is renounced." : `The owner account ${contract.owner} is active.`,
+        contract.isProxy && "It is an upgradeable proxy.",
+        contract.detectedPrivileges.length ? `Privileged functions found in bytecode: ${contract.detectedPrivileges.join(", ")}.` : "No scanned privileged functions were found.",
+        `Liquidity: ${liquidity.note}`,
+      ]);
     } else {
       step('Scan recent wallet activity', 'running');
       try {
@@ -121,7 +129,7 @@ export async function investigate(
         unavailable.push({ id: 'wallet-scan', title: 'Wallet activity scan', reason: errorText(e) });
         step('Scan recent wallet activity', 'failed');
       }
-      summary = `Externally owned account on Avalanche C-Chain holding ${Number(balance) / 1e18} AVAX. ${wallet ? `${wallet.transactions.length} native transfers in the last ${wallet.blocksScanned} blocks.` : 'Activity scan unavailable.'}`;
+      summary = `Externally owned account on Avalanche C-Chain holding ${formatAmount(balance, 18)} AVAX. ${wallet ? `${wallet.transactions.length} native transfers in the last ${wallet.blocksScanned} blocks.` : 'Activity scan unavailable.'}`;
       unavailable.push({ id: 'wallet-history', title: 'Full transaction history', reason: 'Public RPC has no address index. Only the recent block window is scanned.' });
     }
   } else {
@@ -139,7 +147,7 @@ export async function investigate(
       step('Fetch on-chain data and run checks', 'done');
     } catch (e) {
       step('Fetch on-chain data and run checks', 'failed');
-      throw new Error(`Solana investigation failed: ${errorText(e)}`);
+      throw new Error(`Solana lookup failed: ${friendlyChainError(errorText(e))}`);
     }
   }
 

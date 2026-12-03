@@ -204,7 +204,7 @@ export async function analyseContract(client: PublicClient, address: Address, co
       liqStatus = 'Verified';
       liqNote = `Found ${pools.length} WAVAX pair(s) on checked factories. Reserves are a snapshot, and liquidity can be removed at any time.`;
       const thin = pools.some((p) => BigInt(p.reserveQuote) < 50n * 10n ** 18n);
-      findings.push({ id: 'liq-pools', title: `${pools.length} WAVAX pool(s) found`, detail: liqNote, category: 'liquidity', status: 'Verified', severity: thin ? 'high' : 'info', value: pools.map((p) => `${p.dex}: ${p.pair}`).join('; '), evidence: pools.map((p) => `getPair ${p.dex} → ${p.pair}`) });
+      findings.push({ id: 'liq-pools', title: `${pools.length} WAVAX pool(s) found`, detail: liqNote, category: 'liquidity', status: 'Verified', severity: 'info', value: pools.map((p) => `${p.dex}: ${p.pair}`).join('; '), evidence: pools.map((p) => `getPair ${p.dex} → ${p.pair}`) });
       if (thin) {
         findings.push({ id: 'liq-thin', title: 'Thin WAVAX liquidity', detail: 'At least one pool holds less than 50 WAVAX. Small sells can move the price sharply.', category: 'liquidity', status: 'Inferred', severity: 'high', evidence: pools.map((p) => `${p.pair} reserveWAVAX=${p.reserveQuote}`) });
       }

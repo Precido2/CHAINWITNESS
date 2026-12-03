@@ -48,10 +48,14 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
   return <section className={`panel p-5 ${className}`}>{children}</section>;
 }
 
+/** Section heading with a small glowing accent bar. The bar is the only glow inside a section. */
 export function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="mb-4 flex items-center justify-between gap-3">
-      <h2 className="text-sm font-semibold text-text">{children}</h2>
+    <div className="mb-5 flex items-center justify-between gap-3">
+      <h2 className="flex items-center gap-3 text-base font-semibold tracking-tight text-text">
+        <span aria-hidden="true" className="h-4 w-[3px] rounded-full bg-accent shadow-[0_0_12px_rgba(240,90,54,0.7)]" />
+        {children}
+      </h2>
       {aside}
     </div>
   );
