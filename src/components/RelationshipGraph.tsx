@@ -36,13 +36,6 @@ export default function RelationshipGraph({ centre, txs }: { centre: string; txs
   return (
     <div className="relative">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="Counterparty relationship graph">
-        <defs>
-          <radialGradient id="centre-glow">
-            <stop offset="0%" stopColor="#f05a36" stopOpacity="0.5" />
-            <stop offset="100%" stopColor="#f05a36" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <circle cx={cx} cy={cy} r={70} fill="url(#centre-glow)" />
         {nodes.map(([addr, c], i) => {
           const angle = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
           const x = cx + R * Math.cos(angle);

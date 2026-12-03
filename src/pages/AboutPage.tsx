@@ -38,13 +38,13 @@ export default function AboutPage() {
         <div className="grid grid-cols-5 gap-2 mb-4 text-center text-xs">
           {(Object.entries(SEVERITY_FRACTION) as [string, number][]).map(([sev, f]) => (
             <div key={sev} className="rounded-lg border border-line bg-bg2 py-2">
-              <div className="uppercase tracking-wider text-muted text-[10px]">{sev}</div>
+              <div className="text-xs text-muted">{sev}</div>
               <div className="mono mt-1">{f * 100}%</div>
             </div>
           ))}
         </div>
         <table className="w-full text-sm">
-          <thead className="text-[11px] uppercase tracking-wider text-muted text-left"><tr><th className="py-2 font-medium">Category</th><th className="py-2 font-medium text-right">Max points</th></tr></thead>
+          <thead className="text-xs text-muted text-left"><tr><th className="py-2 font-medium">Category</th><th className="py-2 font-medium text-right">Max points</th></tr></thead>
           <tbody className="divide-y divide-line">
             {Object.values(CATEGORY_WEIGHTS).map((c) => (
               <tr key={c.label}><td className="py-2">{c.label}</td><td className="py-2 text-right mono">{c.weight}</td></tr>

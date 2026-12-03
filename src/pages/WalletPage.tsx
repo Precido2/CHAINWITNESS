@@ -87,7 +87,7 @@ export default function WalletPage() {
         <label htmlFor="wallet-q" className="sr-only">Wallet address</label>
         <input id="wallet-q" className="input w-full pl-10 pr-3 py-2.5 mono text-sm" placeholder="0x… or Solana wallet" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
-      <button type="submit" disabled={!query.trim()} className="btn-primary px-5 py-2.5 text-sm">Look up</button>
+      <button type="submit" disabled={!query.trim()} className="btn btn-primary h-10">Look up</button>
     </form>
   );
 
@@ -121,7 +121,7 @@ export default function WalletPage() {
           )}
           {state.kind === 'error' && <ErrorBanner message={`Could not load this wallet: ${state.message}. Check the RPC endpoint and try again.`} />}
           {state.kind === 'contract' && (
-            <Card><EmptyState icon={<NetworkIcon size={22} />} title="Not a wallet" action={<Link to="/" className="btn-ghost px-4 py-2 text-sm">Investigate it instead</Link>}>{state.message}</EmptyState></Card>
+            <Card><EmptyState icon={<NetworkIcon size={22} />} title="Not a wallet" action={<Link to="/" className="btn btn-secondary h-9">Investigate it instead</Link>}>{state.message}</EmptyState></Card>
           )}
           {state.kind === 'ready' && <WalletView wallet={state.wallet} network={network} address={address} solanaNote={state.solanaNote} />}
         </>
@@ -185,7 +185,7 @@ function WalletView({ wallet, network, address, solanaNote }: { wallet: WalletIn
         ) : (
           <div className="overflow-x-auto -mx-2">
             <table className="w-full text-sm min-w-[520px]">
-              <thead className="text-[11px] uppercase tracking-wider text-muted text-left">
+              <thead className="text-xs text-muted text-left">
                 <tr><th className="px-2 py-2 font-medium">Hash</th><th className="px-2 py-2 font-medium">Direction</th><th className="px-2 py-2 font-medium">Counterparty</th><th className="px-2 py-2 font-medium text-right">Value</th><th className="px-2 py-2 font-medium text-right">Block</th></tr>
               </thead>
               <tbody className="divide-y divide-line">

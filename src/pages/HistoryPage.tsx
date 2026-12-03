@@ -37,11 +37,11 @@ export default function HistoryPage() {
           <div className="flex items-center gap-2">
             {confirmClear ? (
               <>
-                <button className="btn-ghost px-3 py-2 text-xs" onClick={() => setConfirmClear(false)}>Cancel</button>
-                <button className="px-3 py-2 text-xs rounded-lg border border-bad/50 text-bad hover:bg-bad/10" onClick={clearAll}>Confirm delete all</button>
+                <button className="btn btn-secondary h-9 text-xs" onClick={() => setConfirmClear(false)}>Cancel</button>
+                <button className="btn h-9 text-xs border border-bad/50 text-bad hover:bg-bad/10" onClick={clearAll}>Confirm delete all</button>
               </>
             ) : (
-              <button className="btn-ghost px-3 py-2 text-xs" onClick={() => setConfirmClear(true)}>Clear history</button>
+              <button className="btn btn-secondary h-9 text-xs" onClick={() => setConfirmClear(true)}>Clear history</button>
             )}
           </div>
         )}
@@ -56,7 +56,7 @@ export default function HistoryPage() {
 
       <Card>
         {items.length === 0 ? (
-          <EmptyState icon={<History size={22} />} title="No investigations yet" action={<Link to="/" className="btn-primary px-4 py-2 text-sm">Start one</Link>}>
+          <EmptyState icon={<History size={22} />} title="No investigations yet" action={<Link to="/" className="btn btn-primary h-9">Start one</Link>}>
             Investigations you run will appear here.
           </EmptyState>
         ) : shown.length === 0 ? (

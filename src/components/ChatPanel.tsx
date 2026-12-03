@@ -1,23 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Bot, Send, User } from 'lucide-react';
 import { askInvestigator } from '../lib/api';
 import type { ChatMessage, Investigation } from '../lib/types';
-import { Card, SectionTitle, Spinner } from './ui';
+import { SectionTitle, Spinner } from './ui';
 
-const SUGGESTED = [
-  'Can the dev mint more?',
-  'Can holders be frozen?',
-  'Can liquidity be pulled?',
-  'Is it upgradeable?',
-  'Who controls it?',
-  'What should I check next?',
-];
+const SUGGESTED = ['Can the owner mint more?', 'Can holders be frozen?', 'Can liquidity be removed?', 'Is it upgradeable?', 'Who controls it?'];
 
 export default function ChatPanel({ investigation }: { investigation: Investigation }) {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
-      content: `Ask me about this ${investigation.addressType.toLowerCase()}. I answer only from the evidence in this investigation, and I will say when that is not enough.`,
+      content: 'Ask about this address. Answers use only the evidence in this report. If the evidence is not enough, the answer says so.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -26,19 +18,19 @@ export default function ChatPanel({ investigation }: { investigation: Investigat
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages, busy]);
 
   async function send(text: string) {
     const q = text.trim();
     if (!q || busy) return;
-    const next: ChatMessage[] = [...messages, { role: 'user', content: q }];
-    setMessages(next);
+    const history = messages.slice(1);
+    setMessages((m) => [...m, { role: 'user', content: q }]);
     setInput('');
     setBusy(true);
     setError(null);
     try {
-      const r = await askInvestigator(investigation, q, messages.filter((m) => m !== messages[0]));
+      const r = await askInvestigator(investigation, q, history);
       setMessages((m) => [...m, { role: 'assistant', content: r.reply, fallback: r.fallback }]);
       if (r.error) setError(r.error);
     } catch (e) {
@@ -54,48 +46,46 @@ export default function ChatPanel({ investigation }: { investigation: Investigat
   }
 
   return (
-    <Card>
-      <SectionTitle>Ask the Investigator</SectionTitle>
-      <div className="flex flex-wrap gap-2 mb-4">
+    <section aria-labelledby="chat-heading">
+      <SectionTitle>
+        <span id="chat-heading">Ask about this report</span>
+      </SectionTitle>
+      <div className="max-h-80 space-y-4 overflow-y-auto pr-1" aria-live="polite">
+        {messages.map((m, i) =>
+          m.role === 'user' ? (
+            <p key={i} className="ml-8 rounded-md bg-line/60 px-3 py-2 text-sm">{m.content}</p>
+          ) : (
+            <div key={i} className="border-l-2 border-line-strong pl-3 text-sm leading-relaxed whitespace-pre-wrap text-text/90">
+              {m.content}
+              {m.fallback && <div className="mt-1.5 text-xs text-muted">Answered from the evidence directly. AI is not configured.</div>}
+            </div>
+          ),
+        )}
+        {busy && <div className="flex items-center gap-2 text-sm text-muted"><Spinner /> Checking the evidence</div>}
+        <div ref={endRef} />
+      </div>
+      {error && <p className="mt-3 text-xs text-warn">{error}</p>}
+
+      <div className="mt-4 flex flex-wrap gap-1.5">
         {SUGGESTED.map((s) => (
-          <button key={s} type="button" disabled={busy} onClick={() => send(s)} className="btn-ghost text-xs px-3 py-1.5 disabled:opacity-40">
+          <button key={s} type="button" disabled={busy} onClick={() => send(s)} className="rounded border border-line-strong px-2.5 py-1 text-xs text-muted transition-colors hover:text-text disabled:opacity-40">
             {s}
           </button>
         ))}
       </div>
-      <div className="max-h-96 overflow-y-auto space-y-3 pr-1" aria-live="polite">
-        {messages.map((m, i) => (
-          <div key={i} className={`flex gap-2.5 ${m.role === 'user' ? 'justify-end' : ''}`}>
-            {m.role === 'assistant' && <Bot size={18} className="mt-1 shrink-0 text-accent" />}
-            <div className={`rounded-xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap max-w-[85%] ${m.role === 'user' ? 'bg-accent/15 border border-accent/30' : 'bg-bg2 border border-line'}`}>
-              {m.content}
-              {m.fallback && <div className="mt-2 text-[11px] text-muted">Evidence-only answer (AI not configured)</div>}
-            </div>
-            {m.role === 'user' && <User size={18} className="mt-1 shrink-0 text-muted" />}
-          </div>
-        ))}
-        {busy && (
-          <div className="flex items-center gap-2 text-sm text-muted">
-            <Spinner /> Checking the evidence…
-          </div>
-        )}
-        <div ref={endRef} />
-      </div>
-      {error && <p className="mt-3 text-xs text-warn">{error}</p>}
-      <form onSubmit={onSubmit} className="mt-4 flex gap-2">
-        <label htmlFor="chat-input" className="sr-only">Ask a question about this investigation</label>
+
+      <form onSubmit={onSubmit} className="mt-3 flex gap-2">
+        <label htmlFor="chat-input" className="sr-only">Question about this report</label>
         <input
           id="chat-input"
-          className="input flex-1 px-3.5 py-2.5 text-sm"
-          placeholder="Ask about permissions, liquidity, holders…"
+          className="input h-10 min-w-0 flex-1 px-3 text-sm"
+          placeholder="Ask a question"
           value={input}
           maxLength={1000}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button type="submit" disabled={busy || !input.trim()} className="btn-primary px-4 py-2.5 inline-flex items-center gap-2 text-sm">
-          <Send size={15} /> Ask
-        </button>
+        <button type="submit" disabled={busy || !input.trim()} className="btn btn-primary h-10">Ask</button>
       </form>
-    </Card>
+    </section>
   );
 }

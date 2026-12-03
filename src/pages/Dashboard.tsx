@@ -1,8 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, CheckCircle2, Circle, Loader2, Search, ShieldCheck, XCircle } from 'lucide-react';
+import { Check, Circle, X } from 'lucide-react';
 import RpcSettings from '../components/RpcSettings';
-import { Card, EmptyState, ErrorBanner, RatingBadge, SectionTitle, Spinner, StatusBadge, DemoTag, SeverityText } from '../components/ui';
+import { DemoTag, EmptyState, ErrorBanner, RatingBadge, SectionTitle, SeverityText, Spinner, StatusBadge } from '../components/ui';
 import { investigate, type StepUpdate } from '../lib/investigate';
 import { detectNetwork, shortAddress } from '../lib/validate';
 import { loadInvestigations, saveInvestigation } from '../lib/storage';
@@ -22,9 +22,11 @@ export default function Dashboard() {
   const latest = history[0];
   const latestFindings = useMemo(() => {
     if (!latest) return [];
-    const ranked = [...latest.findings].filter((f) => f.status !== 'Unavailable');
     const order = { critical: 0, high: 1, medium: 2, low: 3, info: 4 } as const;
-    return ranked.sort((a, b) => order[a.severity] - order[b.severity]).slice(0, 5);
+    return latest.findings
+      .filter((f) => f.status !== 'Unavailable')
+      .sort((a, b) => order[a.severity] - order[b.severity])
+      .slice(0, 5);
   }, [latest]);
 
   async function onSubmit(e: FormEvent) {
@@ -40,7 +42,7 @@ export default function Dashboard() {
     if (check.network !== network) {
       target = check.network;
       setNetwork(check.network);
-      setNotice(`That address looks like a ${check.network === 'solana' ? 'Solana' : 'Avalanche'} address, so the network was switched to match.`);
+      setNotice(`This is a ${check.network === 'solana' ? 'Solana' : 'Avalanche'} address. The network was switched to match.`);
     }
     setRunning(true);
     setSteps([]);
@@ -48,7 +50,7 @@ export default function Dashboard() {
       const inv = await investigate(target, address, {
         onStep: (s) =>
           setSteps((prev) => {
-            if (s.label.startsWith('Scanning blocks')) return [...prev.filter((p) => !p.label.startsWith('Scanning blocks')), s];
+            if (s.label.startsWith('Scanning block')) return [...prev.filter((p) => !p.label.startsWith('Scanning block')), s];
             return [...prev.filter((p) => p.label !== s.label), s];
           }),
       });
@@ -62,21 +64,20 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="space-y-8">
-      <header>
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Don't trust the token. <span className="text-accent">Investigate it.</span></h1>
-        <p className="text-muted mt-2 max-w-2xl text-sm">Paste an Avalanche C-Chain or Solana address. ChainWitness reads public on-chain data, runs checks, scores risk with a visible formula and explains what it found.</p>
-      </header>
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="min-w-0 space-y-10">
+        <section aria-labelledby="start-heading">
+          <h1 id="start-heading" className="text-2xl font-semibold tracking-tight">Investigate an address</h1>
+          <p className="mt-1.5 text-sm text-muted">
+            Enter a token, contract or wallet. Checks run against public chain data, and each result shows its source and status.
+          </p>
 
-      <Card glow>
-        <form onSubmit={onSubmit} className="space-y-4" aria-label="Start an investigation">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
+          <form onSubmit={onSubmit} className="mt-6" aria-label="Start an investigation">
+            <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
               <label htmlFor="address" className="sr-only">Address</label>
               <input
                 id="address"
-                className="input w-full pl-10 pr-3 py-3 mono text-sm"
+                className="input mono h-11 w-full min-w-0 px-3.5 text-sm sm:flex-1 sm:rounded-r-none"
                 placeholder="0x… or Solana address"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -84,124 +85,130 @@ export default function Dashboard() {
                 spellCheck={false}
                 disabled={running}
               />
+              <div className="flex gap-2 sm:gap-0">
+                <label htmlFor="network" className="sr-only">Network</label>
+                <select
+                  id="network"
+                  className="input h-11 w-full px-3 text-sm sm:w-auto sm:rounded-none sm:border-l-0"
+                  value={network}
+                  onChange={(e) => setNetwork(e.target.value as Network)}
+                  disabled={running}
+                >
+                  <option value="avalanche">Avalanche C-Chain</option>
+                  <option value="solana">Solana</option>
+                </select>
+                <button type="submit" disabled={running || !address.trim()} className="btn btn-primary h-11 px-5 sm:rounded-l-none">
+                  {running && <Spinner />}
+                  Start investigation
+                </button>
+              </div>
             </div>
-            <div className="flex gap-3">
-              <label htmlFor="network" className="sr-only">Network</label>
-              <select id="network" className="input px-3 py-3 text-sm" value={network} onChange={(e) => setNetwork(e.target.value as Network)} disabled={running}>
-                <option value="avalanche">Avalanche C-Chain</option>
-                <option value="solana">Solana</option>
-              </select>
-              <button type="submit" disabled={running || !address.trim()} className="btn-primary px-5 py-3 text-sm whitespace-nowrap inline-flex items-center gap-2">
-                {running ? <Loader2 size={16} className="animate-spin" /> : null}
-                START INVESTIGATION
-              </button>
+            <div className="mt-3 flex items-center justify-between gap-4">
+              <RpcSettings network={network} />
             </div>
-          </div>
-          <RpcSettings network={network} />
-        </form>
+          </form>
 
-        {error && <div className="mt-4"><ErrorBanner message={error} /></div>}
-        {notice && <p className="mt-3 text-xs text-warn">{notice}</p>}
+          {error && <div className="mt-4"><ErrorBanner message={error} /></div>}
+          {notice && <p className="mt-3 text-sm text-muted">{notice}</p>}
 
-        {(running || steps.length > 0) && (
-          <ol className="mt-5 grid gap-2 sm:grid-cols-2" aria-live="polite" aria-label="Investigation progress">
-            {steps.length === 0 && (
-              <li className="flex items-center gap-2.5 text-sm text-muted"><Spinner /> Starting…</li>
-            )}
-            {steps.map((s) => (
-              <li key={s.label} className="flex items-center gap-2.5 text-sm rounded-lg border border-line bg-bg2 px-3 py-2">
-                <StepIcon status={s.status} />
-                <span className={s.status === 'running' ? 'text-text' : 'text-muted'}>{s.label}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
+          {(running || steps.length > 0) && (
+            <ol className="mt-6 divide-y divide-line rounded-md border border-line" aria-live="polite" aria-label="Investigation progress">
+              {steps.length === 0 && (
+                <li className="flex items-center gap-3 px-4 py-3 text-sm text-muted"><Spinner /> Starting</li>
+              )}
+              {steps.map((s) => (
+                <li key={s.label} className="flex items-center gap-3 px-4 py-3 text-sm">
+                  <StepIcon status={s.status} />
+                  <span className={s.status === 'running' ? 'text-text' : 'text-muted'}>{s.label}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-6">
-          <Card>
-            <SectionTitle aside={history.length > 0 && <Link to="/history" className="text-xs text-accent hover:underline">View all</Link>}>Recent investigations</SectionTitle>
-            {history.length === 0 ? (
-              <EmptyState icon={<ShieldCheck size={22} />} title="No investigations yet">
-                Results are stored only in this browser. Start one above, or open the demo below to see what a report looks like.
-              </EmptyState>
-            ) : (
-              <ul className="divide-y divide-line">
-                {history.slice(0, 5).map((i) => (
-                  <li key={i.id}>
-                    <Link to={`/investigations/${i.id}`} className="flex items-center gap-3 py-3 px-1 rounded-lg hover:bg-white/[0.03] transition-colors">
-                      <div className="min-w-0 flex-1">
-                        <div className="mono text-sm truncate">{shortAddress(i.address)}</div>
-                        <div className="text-xs text-muted">{i.network === 'avalanche' ? 'Avalanche' : 'Solana'} · {i.addressType} · {new Date(i.startedAt).toLocaleString()}</div>
+        <section aria-labelledby="recent-heading">
+          <SectionTitle
+            aside={history.length > 0 && <Link to="/history" className="text-sm text-muted hover:text-text">All investigations</Link>}
+          >
+            <span id="recent-heading">Recent investigations</span>
+          </SectionTitle>
+          {history.length === 0 ? (
+            <EmptyState title="No investigations yet">
+              Results are saved in this browser only. Start one above, or open the demo report to see the format.
+            </EmptyState>
+          ) : (
+            <ul className="divide-y divide-line border-y border-line">
+              {history.slice(0, 5).map((i) => (
+                <li key={i.id}>
+                  <Link to={`/investigations/${i.id}`} className="flex items-center gap-4 py-3.5 px-1 hover:bg-white/[0.02] transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="mono text-sm truncate">{shortAddress(i.address)}</div>
+                      <div className="mt-0.5 text-xs text-muted">
+                        {i.network === 'avalanche' ? 'Avalanche' : 'Solana'} · {i.addressType} · {new Date(i.startedAt).toLocaleString()}
                       </div>
-                      <RatingBadge rating={i.risk.rating} />
-                      <span className="mono text-sm w-10 text-right">{i.risk.score}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
+                    </div>
+                    <RatingBadge rating={i.risk.rating} />
+                    <span className="mono w-8 text-right text-sm">{i.risk.score}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-          <Card>
-            <SectionTitle>Latest findings</SectionTitle>
-            {!latest ? (
-              <EmptyState icon={<AlertTriangle size={22} />} title="No findings yet">Findings from your latest investigation will appear here.</EmptyState>
-            ) : latestFindings.length === 0 ? (
-              <EmptyState icon={<AlertTriangle size={22} />} title="No evidenced findings">The latest investigation returned no findings with evidence.</EmptyState>
+        {latest && (
+          <section aria-labelledby="findings-heading">
+            <SectionTitle>
+              <span id="findings-heading">Latest findings</span>
+            </SectionTitle>
+            {latestFindings.length === 0 ? (
+              <p className="text-sm text-muted">The latest investigation has no findings with evidence.</p>
             ) : (
-              <ul className="space-y-2.5">
+              <ul className="divide-y divide-line border-y border-line">
                 {latestFindings.map((f) => (
-                  <li key={f.id} className="flex items-start gap-3 rounded-lg border border-line bg-bg2 p-3">
-                    <div className="flex flex-col gap-1 min-w-[78px]"><StatusBadge status={f.status} /><SeverityText severity={f.severity} /></div>
+                  <li key={f.id} className="grid grid-cols-[88px_1fr] gap-4 py-3.5">
+                    <div className="flex flex-col gap-1">
+                      <StatusBadge status={f.status} />
+                      <SeverityText severity={f.severity} />
+                    </div>
                     <div className="min-w-0">
                       <div className="text-sm font-medium">{f.title}</div>
-                      <div className="text-xs text-muted mt-0.5 leading-relaxed">{f.detail}</div>
+                      <div className="mt-0.5 text-sm text-muted">{f.detail}</div>
                     </div>
                   </li>
                 ))}
               </ul>
             )}
-          </Card>
-        </div>
-
-        <div className="space-y-6">
-          <Card>
-            <SectionTitle>Totals</SectionTitle>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <div className="text-3xl font-semibold mono">{history.length}</div>
-                <div className="text-xs text-muted mt-1">Saved investigations</div>
-              </div>
-              <div>
-                <div className="text-3xl font-semibold mono">{history.filter((h) => h.risk.rating === 'High' || h.risk.rating === 'Critical').length}</div>
-                <div className="text-xs text-muted mt-1">High or critical</div>
-              </div>
-            </div>
-            {history.length === 0 && <p className="text-xs text-muted mt-4">Counts show real saved investigations only. Nothing is estimated.</p>}
-          </Card>
-
-          <Card className="border-warn/30">
-            <div className="flex items-center justify-between mb-3">
-              <SectionTitle>Demo</SectionTitle>
-              <DemoTag />
-            </div>
-            <p className="text-sm text-muted mb-4">A hand-written example report with a contract that has owner, mint and proxy powers. It is not real data and is never saved to history.</p>
-            <Link to={`/investigations/${DEMO_INVESTIGATION.id}`} className="btn-ghost inline-flex items-center gap-2 px-3 py-2 text-sm">
-              Open demo report <ArrowRight size={14} />
-            </Link>
-          </Card>
-        </div>
+          </section>
+        )}
       </div>
+
+      <aside className="space-y-8 lg:pt-1" aria-label="Summary">
+        <div>
+          <div className="text-xs text-muted">Saved investigations</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{history.length}</div>
+          <div className="mt-1 text-xs text-muted">
+            {history.filter((h) => h.risk.rating === 'High' || h.risk.rating === 'Critical').length} rated High or Critical
+          </div>
+        </div>
+        <div className="border-t border-line pt-6">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium">Sample report</span>
+            <DemoTag />
+          </div>
+          <p className="mt-2 text-sm text-muted">A synthetic contract used to show the report layout. It is not real data and is never saved.</p>
+          <Link to={`/investigations/${DEMO_INVESTIGATION.id}`} className="mt-3 inline-block text-sm text-accent hover:underline">
+            Open sample report
+          </Link>
+        </div>
+      </aside>
     </div>
   );
 }
 
-function StepIcon({ status }: { status?: 'running' | 'done' | 'skipped' | 'failed' }) {
-  if (status === 'done') return <CheckCircle2 size={16} className="text-ok shrink-0" />;
-  if (status === 'failed') return <XCircle size={16} className="text-bad shrink-0" />;
-  if (status === 'skipped') return <Circle size={16} className="text-muted shrink-0" />;
-  if (status === 'running') return <Spinner />;
-  return <Circle size={16} className="text-muted/50 shrink-0" />;
+function StepIcon({ status }: { status: 'running' | 'done' | 'skipped' | 'failed' }) {
+  if (status === 'done') return <Check size={15} className="text-ok shrink-0" aria-label="Done" />;
+  if (status === 'failed') return <X size={15} className="text-bad shrink-0" aria-label="Failed" />;
+  if (status === 'skipped') return <Circle size={15} className="text-muted shrink-0" aria-label="Skipped" />;
+  return <Spinner />;
 }
