@@ -1,70 +1,58 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { apiAvailable, API_MISSING_MESSAGE } from '../lib/api';
-import { Link, useNavigate } from 'react-router-dom';
-import { Check, Circle, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, Bookmark, Check, GitCompare, ReceiptText, Wallet } from 'lucide-react';
+
 import RpcSettings from '../components/RpcSettings';
-import { DemoTag, EmptyState, ErrorBanner, RatingBadge, SectionTitle, SeverityText, Spinner, StatusBadge } from '../components/ui';
+import { EmptyState, ErrorBanner, RatingBadge, SectionTitle, Spinner } from '../components/ui';
 import { investigate, type StepUpdate } from '../lib/investigate';
-import { detectNetwork, shortAddress } from '../lib/validate';
-import { loadInvestigations, saveInvestigation } from '../lib/storage';
+import { classifyInput, shortAddress } from '../lib/validate';
+import { loadInvestigations, loadWatchlist, saveInvestigation, recordWatchCheck } from '../lib/storage';
 import { DEMO_INVESTIGATION } from '../lib/demo';
-import type { Investigation, Network } from '../lib/types';
+import type { Investigation } from '../lib/types';
+
+const TOOLS = [
+  { to: '/watchlist', title: 'Watchlist', text: 'Keep addresses you care about and re-check them in one click.', icon: Bookmark },
+  { to: '/wallet', title: 'Wallet activity', text: 'Balance, recent transfers and counterparties for a wallet.', icon: Wallet },
+  { to: '/compare', title: 'Compare reports', text: 'Put two saved reports side by side to see what changed.', icon: GitCompare },
+] as const;
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [address, setAddress] = useState('');
-  const [network, setNetwork] = useState<Network>('avalanche');
+  const [searchParams] = useSearchParams();
+  const [input, setInput] = useState(() => searchParams.get('q') ?? '');
   const [running, setRunning] = useState(false);
   const [steps, setSteps] = useState<StepUpdate[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [history] = useState<Investigation[]>(() => loadInvestigations());
-  const [apiUp, setApiUp] = useState<boolean | null>(null);
+  const [watchCount] = useState(() => loadWatchlist().length);
 
-  useEffect(() => {
-    let live = true;
-    apiAvailable().then((r) => live && setApiUp(r.ok));
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const latest = history[0];
-  const latestFindings = useMemo(() => {
-    if (!latest) return [];
-    const order = { critical: 0, high: 1, medium: 2, low: 3, info: 4 } as const;
-    return latest.findings
-      .filter((f) => f.status !== 'Unavailable')
-      .sort((a, b) => order[a.severity] - order[b.severity])
-      .slice(0, 5);
-  }, [latest]);
+  const detected = input.trim() ? classifyInput(input) : null;
+  const isTx = detected?.ok && detected.kind === 'transaction';
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    setNotice(null);
-    const check = detectNetwork(address, network);
+    const check = classifyInput(input);
     if (!check.ok) {
       setError(check.error);
       return;
     }
-    let target = network;
-    if (check.network !== network) {
-      target = check.network;
-      setNetwork(check.network);
-      setNotice(`This is a ${check.network === 'solana' ? 'Solana' : 'Avalanche'} address. The network was switched to match.`);
+    if (check.kind === 'transaction') {
+      navigate(`/transactions/${input.trim().toLowerCase()}`);
+      return;
     }
     setRunning(true);
     setSteps([]);
     try {
-      const inv = await investigate(target, address, {
+      const inv = await investigate(input, {
         onStep: (s) =>
           setSteps((prev) => {
-            if (s.label.startsWith('Scanning block')) return [...prev.filter((p) => !p.label.startsWith('Scanning block')), s];
-            return [...prev.filter((p) => p.label !== s.label), s];
+            const key = s.label.startsWith('Scanning block') ? 'Scanning block' : s.label;
+            return [...prev.filter((p) => (key === 'Scanning block' ? !p.label.startsWith('Scanning block') : p.label !== key)), s];
           }),
       });
       saveInvestigation(inv);
+      recordWatchCheck(inv);
       navigate(`/investigations/${inv.id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -73,98 +61,122 @@ export default function Dashboard() {
     }
   }
 
+  const highRisk = history.filter((h) => h.risk.rating === 'High' || h.risk.rating === 'Critical').length;
+
   return (
-    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_280px]">
-      <div className="min-w-0 space-y-10">
-        <section aria-labelledby="start-heading">
-          <h1 id="start-heading" className="text-glow text-3xl font-semibold tracking-tight sm:text-4xl">Investigate an address</h1>
-          {apiUp === false && (
-            <div role="status" className="mt-5 rounded-md border border-warn/40 bg-warn/5 px-4 py-3 text-sm">
-              <div className="font-medium text-text">API offline</div>
-              <p className="mt-1 text-muted">{API_MISSING_MESSAGE}</p>
-            </div>
-          )}
-          <p className="mt-1.5 text-sm text-muted">
-            Enter a token, contract or wallet. Checks run against public chain data, and each result shows its source and status.
-          </p>
+    <div className="space-y-14">
+      <section aria-labelledby="start-heading" className="max-w-3xl">
+        <p className="text-sm font-medium text-accent">Avalanche C-Chain</p>
+        <h1 id="start-heading" className="text-glow mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
+          Investigate before you trust
+        </h1>
+        <p className="mt-4 text-base leading-relaxed text-muted">
+          Check a token, contract, wallet or transaction. Every result shows what was verified, what was inferred, and what could not be checked.
+        </p>
 
-          <form onSubmit={onSubmit} className="mt-6" aria-label="Start an investigation">
-            <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
-              <label htmlFor="address" className="sr-only">Address</label>
-              <input
-                id="address"
-                className="input mono h-11 w-full min-w-0 px-3.5 text-sm sm:flex-1 sm:rounded-r-none"
-                placeholder="0x… or Solana address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={running}
-              />
-              <div className="flex gap-2 sm:gap-0">
-                <label htmlFor="network" className="sr-only">Network</label>
-                <select
-                  id="network"
-                  className="input h-11 w-full px-3 text-sm sm:w-auto sm:rounded-none sm:border-l-0"
-                  value={network}
-                  onChange={(e) => setNetwork(e.target.value as Network)}
-                  disabled={running}
-                >
-                  <option value="avalanche">Avalanche C-Chain</option>
-                  <option value="solana">Solana</option>
-                </select>
-                <button type="submit" disabled={running || !address.trim()} className="btn btn-primary h-11 px-5 sm:rounded-l-none">
-                  {running && <Spinner />}
-                  Start investigation
-                </button>
+        <form onSubmit={onSubmit} className="mt-8" aria-label="Investigate an address or transaction">
+          <label htmlFor="query" className="mb-2 block text-sm font-medium">Address or transaction hash</label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="query"
+              className="input mono h-12 min-w-0 flex-1 px-4 text-sm"
+              placeholder="0x…"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={running}
+              aria-describedby="query-hint"
+            />
+            <button type="submit" disabled={running || !input.trim()} className="btn btn-primary h-12 min-w-[12rem] px-6">
+              {running && <Spinner />}
+              {isTx ? 'Check transaction' : 'Start investigation'}
+            </button>
+          </div>
+          <div id="query-hint" className="mt-2 flex min-h-5 items-center justify-between gap-4 text-xs text-muted">
+            <span>
+              {detected?.ok
+                ? detected.kind === 'transaction'
+                  ? 'Transaction hash detected.'
+                  : 'Address detected. The full report runs on the address.'
+                : detected
+                  ? <span className="text-warn">{detected.error}</span>
+                  : 'Paste an address (0x…, 40 hex characters) or a transaction hash (0x…, 64 hex characters).'}
+            </span>
+          </div>
+          <div className="mt-3">
+            <RpcSettings />
+          </div>
+        </form>
+
+        {error && <div className="mt-6"><ErrorBanner message={error} /></div>}
+
+        {(running || steps.length > 0) && (
+          <ol className="panel mt-6 divide-y divide-line" aria-live="polite" aria-label="Investigation progress">
+            {steps.length === 0 && <li className="flex items-center gap-3 px-4 py-3 text-sm text-muted"><Spinner /> Starting</li>}
+            {steps.map((s) => (
+              <li key={s.label} className="flex items-center gap-3 px-4 py-3 text-sm">
+                <StepIcon status={s.status} />
+                <span className={s.status === 'running' ? 'text-text' : 'text-muted'}>{s.label}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section aria-labelledby="tools-heading">
+        <SectionTitle>
+          <span id="tools-heading">Tools</span>
+        </SectionTitle>
+        <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+          {TOOLS.map((t) => (
+            <Link key={t.to} to={t.to} className="group flex flex-col gap-3 bg-card p-5 transition-colors hover:bg-[#1b1e27]">
+              <t.icon size={18} className="text-accent" aria-hidden="true" />
+              <div className="flex items-center justify-between">
+                <span className="font-medium">{t.title}</span>
+                <ArrowUpRight size={15} className="text-muted transition-colors group-hover:text-text" aria-hidden="true" />
               </div>
-            </div>
-            <div className="mt-3 flex items-center justify-between gap-4">
-              <RpcSettings network={network} />
-            </div>
-          </form>
-
-          {error && <div className="mt-4"><ErrorBanner message={error} /></div>}
-          {notice && <p className="mt-3 text-sm text-muted">{notice}</p>}
-
-          {(running || steps.length > 0) && (
-            <ol className="mt-6 divide-y divide-line rounded-md border border-line" aria-live="polite" aria-label="Investigation progress">
-              {steps.length === 0 && (
-                <li className="flex items-center gap-3 px-4 py-3 text-sm text-muted"><Spinner /> Starting</li>
-              )}
-              {steps.map((s) => (
-                <li key={s.label} className="flex items-center gap-3 px-4 py-3 text-sm">
-                  <StepIcon status={s.status} />
-                  <span className={s.status === 'running' ? 'text-text' : 'text-muted'}>{s.label}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-
-        <section aria-labelledby="recent-heading">
-          <SectionTitle
-            aside={history.length > 0 && <Link to="/history" className="text-sm text-muted hover:text-text">All investigations</Link>}
+              <p className="text-sm leading-relaxed text-muted">{t.text}</p>
+            </Link>
+          ))}
+          <button
+            type="button"
+            onClick={() => document.getElementById('query')?.focus()}
+            className="group flex flex-col gap-3 bg-card p-5 text-left transition-colors hover:bg-[#1b1e27]"
           >
-            <span id="recent-heading">Recent investigations</span>
+            <ReceiptText size={18} className="text-accent" aria-hidden="true" />
+            <div className="flex items-center justify-between">
+              <span className="font-medium">Transaction check</span>
+              <ArrowUpRight size={15} className="text-muted transition-colors group-hover:text-text" aria-hidden="true" />
+            </div>
+            <p className="text-sm leading-relaxed text-muted">Paste a transaction hash above to see its status, parties, value, fee and the method called.</p>
+          </button>
+        </div>
+      </section>
+
+      <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_260px]">
+        <section aria-labelledby="recent-heading" className="min-w-0">
+          <SectionTitle
+            aside={history.length > 0 && <Link to="/history" className="text-sm text-muted hover:text-text">All reports</Link>}
+          >
+            <span id="recent-heading">Recent reports</span>
           </SectionTitle>
           {history.length === 0 ? (
-            <EmptyState title="No investigations yet">
-              Results are saved in this browser only. Start one above, or open the demo report to see the format.
+            <EmptyState title="No reports yet">
+              Reports are saved in this browser only. Start with an address above, or open the sample report to see the layout.
             </EmptyState>
           ) : (
             <ul className="divide-y divide-line border-y border-line">
-              {history.slice(0, 5).map((i) => (
+              {history.slice(0, 6).map((i) => (
                 <li key={i.id}>
-                  <Link to={`/investigations/${i.id}`} className="flex items-center gap-4 py-3.5 px-1 hover:bg-white/[0.02] transition-colors">
+                  <Link to={`/investigations/${i.id}`} className="flex items-center gap-4 px-1 py-4 transition-colors hover:bg-white/[0.02]">
                     <div className="min-w-0 flex-1">
-                      <div className="mono text-sm truncate">{shortAddress(i.address)}</div>
-                      <div className="mt-0.5 text-xs text-muted">
-                        {i.network === 'avalanche' ? 'Avalanche' : 'Solana'} · {i.addressType} · {new Date(i.startedAt).toLocaleString()}
-                      </div>
+                      <div className="truncate text-sm font-medium">{i.contract?.name ? `${i.contract.name} (${i.contract.symbol ?? '—'})` : shortAddress(i.address)}</div>
+                      <div className="mono mt-0.5 truncate text-xs text-muted">{i.address}</div>
                     </div>
+                    <div className="hidden text-xs text-muted sm:block">{new Date(i.startedAt).toLocaleDateString()}</div>
                     <RatingBadge rating={i.risk.rating} />
-                    <span className="mono w-8 text-right text-sm">{i.risk.score}</span>
+                    <span className="mono w-8 text-right text-sm tabular-nums">{i.risk.score}</span>
                   </Link>
                 </li>
               ))}
@@ -172,59 +184,40 @@ export default function Dashboard() {
           )}
         </section>
 
-        {latest && (
-          <section aria-labelledby="findings-heading">
-            <SectionTitle>
-              <span id="findings-heading">Latest findings</span>
-            </SectionTitle>
-            {latestFindings.length === 0 ? (
-              <p className="text-sm text-muted">The latest investigation has no findings with evidence.</p>
-            ) : (
-              <ul className="divide-y divide-line border-y border-line">
-                {latestFindings.map((f) => (
-                  <li key={f.id} className="grid grid-cols-[88px_1fr] gap-4 py-3.5">
-                    <div className="flex flex-col gap-1">
-                      <StatusBadge status={f.status} />
-                      <SeverityText severity={f.severity} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">{f.title}</div>
-                      <div className="mt-0.5 text-sm text-muted">{f.detail}</div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+        <aside className="space-y-8" aria-label="Summary">
+          <dl className="space-y-6">
+            <div>
+              <dt className="text-xs text-muted">Saved reports</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums">{history.length}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted">Rated high or critical</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums">{highRisk}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted">On your watchlist</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums">{watchCount}</dd>
+            </div>
+          </dl>
+          <div className="border-t border-line pt-6">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Check size={15} className="text-ok" aria-hidden="true" /> Sample report
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              A synthetic report that shows the layout. It is not real data and is never saved.
+            </p>
+            <Link to={`/investigations/${DEMO_INVESTIGATION.id}`} className="mt-3 inline-block text-sm text-accent hover:underline">
+              Open sample report
+            </Link>
+          </div>
+        </aside>
       </div>
-
-      <aside className="space-y-8 lg:pt-1" aria-label="Summary">
-        <div>
-          <div className="text-xs text-muted">Saved investigations</div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums">{history.length}</div>
-          <div className="mt-1 text-xs text-muted">
-            {history.filter((h) => h.risk.rating === 'High' || h.risk.rating === 'Critical').length} rated High or Critical
-          </div>
-        </div>
-        <div className="border-t border-line pt-6">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Sample report</span>
-            <DemoTag />
-          </div>
-          <p className="mt-2 text-sm text-muted">A synthetic contract used to show the report layout. It is not real data and is never saved.</p>
-          <Link to={`/investigations/${DEMO_INVESTIGATION.id}`} className="mt-3 inline-block text-sm text-accent hover:underline">
-            Open sample report
-          </Link>
-        </div>
-      </aside>
     </div>
   );
 }
 
-function StepIcon({ status }: { status: 'running' | 'done' | 'skipped' | 'failed' }) {
-  if (status === 'done') return <Check size={15} className="text-ok shrink-0" aria-label="Done" />;
-  if (status === 'failed') return <X size={15} className="text-bad shrink-0" aria-label="Failed" />;
-  if (status === 'skipped') return <Circle size={15} className="text-muted shrink-0" aria-label="Skipped" />;
+function StepIcon({ status }: { status: 'running' | 'done' | 'failed' }) {
+  if (status === 'done') return <Check size={15} className="shrink-0 text-ok" aria-label="Done" />;
+  if (status === 'failed') return <span className="size-2 shrink-0 rounded-full bg-bad" aria-label="Failed" />;
   return <Spinner />;
 }

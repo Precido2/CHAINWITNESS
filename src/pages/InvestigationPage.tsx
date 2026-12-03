@@ -1,14 +1,23 @@
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Bookmark, BookmarkCheck, Check, Download, RefreshCw } from 'lucide-react';
 import ChatPanel from '../components/ChatPanel';
 import { Card, DemoTag, EmptyState, KV, RatingBadge, SectionTitle, SeverityText, StatusBadge } from '../components/ui';
 import { DEMO_INVESTIGATION } from '../lib/demo';
-import { getInvestigation } from '../lib/storage';
-import { buildReport, downloadText, reportFileName, toPlainText, type ReportSection } from '../lib/report';
+import {
+  addToWatchlist,
+  getInvestigation,
+  isWatched,
+  recordWatchCheck,
+  removeFromWatchlist,
+  saveInvestigation,
+  updateInvestigation,
+} from '../lib/storage';
+import { buildReport, downloadText, findingsCsv, reportFileName, toPlainText, type ReportSection } from '../lib/report';
 import { CATEGORY_WEIGHTS } from '../lib/risk/score';
-import { shortAddress } from '../lib/validate';
+import { investigate } from '../lib/investigate';
 import { formatAmount } from '../lib/format';
+import { shortAddress } from '../lib/validate';
 import type { Finding, Investigation, Status } from '../lib/types';
 
 const STATUS_ORDER: Status[] = ['Verified', 'Inferred', 'Unavailable', 'Failed'];
@@ -20,49 +29,79 @@ export default function InvestigationPage() {
   if (!inv) {
     return (
       <Card>
-        <EmptyState title="Investigation not found" action={<Link to="/" className="btn btn-secondary">Back to investigate</Link>}>
-          It may have been deleted, or it was saved in another browser. History is stored locally.
+        <EmptyState title="Report not found" action={<Link to="/" className="btn btn-secondary">Back to search</Link>}>
+          It may have been deleted, or it was saved in another browser. Reports are stored locally.
         </EmptyState>
       </Card>
     );
   }
-  return <Results inv={inv} />;
+  return <Results key={inv.id} inv={inv} />;
 }
 
 function Results({ inv }: { inv: Investigation }) {
+  const navigate = useNavigate();
   const isDemo = inv.kind === 'demo';
   const report = useMemo(() => buildReport(inv), [inv]);
-  const explorer = inv.network === 'avalanche' ? `https://snowtrace.io/address/${inv.address}` : `https://solscan.io/account/${inv.address}`;
   const verified = inv.findings.filter((f) => f.status === 'Verified').length;
   const inferred = inv.findings.filter((f) => f.status === 'Inferred').length;
   const notVerified = inv.findings.filter((f) => f.status === 'Unavailable' || f.status === 'Failed').length;
+
+  const [watched, setWatched] = useState(() => isWatched(inv.address));
+  const [rescanning, setRescanning] = useState(false);
+  const [rescanError, setRescanError] = useState<string | null>(null);
+
+  function toggleWatch() {
+    if (watched) removeFromWatchlist(inv.address);
+    else addToWatchlist(inv.address);
+    setWatched(!watched);
+  }
+
+  async function rescan() {
+    setRescanning(true);
+    setRescanError(null);
+    try {
+      const fresh = await investigate(inv.address);
+      saveInvestigation(fresh);
+      recordWatchCheck(fresh);
+      navigate(`/investigations/${fresh.id}`);
+    } catch (e) {
+      setRescanError((e as Error).message);
+    } finally {
+      setRescanning(false);
+    }
+  }
 
   return (
     <div className="space-y-10">
       <header className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5 text-sm text-muted">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
             {isDemo && <DemoTag />}
-            <span>{inv.network === 'avalanche' ? 'Avalanche C-Chain' : 'Solana'}</span>
-            <span aria-hidden="true" className="text-line-strong">|</span>
             <span>{inv.addressType}</span>
-            <span aria-hidden="true" className="text-line-strong">|</span>
+            <span aria-hidden="true" className="text-line-strong">/</span>
             <time dateTime={inv.finishedAt ?? inv.startedAt}>{new Date(inv.finishedAt ?? inv.startedAt).toLocaleString()}</time>
           </div>
           <h1 className="text-glow mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">{report.title}</h1>
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-            <span className="mono break-all text-muted">{inv.address}</span>
-            {!isDemo && (
-              <a href={explorer} target="_blank" rel="noreferrer" className="text-accent hover:underline">Block explorer</a>
-            )}
-          </div>
+          <p className="mono mt-2 break-all text-sm text-muted">{inv.address}</p>
         </div>
         <div className="flex flex-wrap gap-2 lg:shrink-0">
-          {inv.wallet && !isDemo && <Link to={`/wallet/${inv.network}/${inv.address}`} className="btn btn-secondary">Wallet intel</Link>}
-          <ShareButton inv={inv} />
-          <Link to="/" className="btn btn-primary">New investigation</Link>
+          {!isDemo && (
+            <>
+              <button type="button" className="btn btn-secondary" onClick={toggleWatch}>
+                {watched ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
+                {watched ? 'Watching' : 'Watch'}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={rescan} disabled={rescanning}>
+                {rescanning ? <span className="size-3.5 animate-spin rounded-full border-2 border-line-strong border-t-accent" /> : <RefreshCw size={15} />}
+                Run again
+              </button>
+            </>
+          )}
+          <ShareButton />
+          <Link to="/" className="btn btn-primary">New search</Link>
         </div>
       </header>
+      {rescanError && <p role="alert" className="text-sm text-warn">{rescanError}</p>}
 
       <section aria-label="Verdict" className="panel grid grid-cols-2 divide-x divide-y divide-line sm:grid-cols-4 sm:divide-y-0">
         <div className="p-5">
@@ -89,22 +128,13 @@ function Results({ inv }: { inv: Investigation }) {
         </div>
       </section>
 
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-12">
+      <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-14">
           <section aria-labelledby="summary-h">
             <SectionTitle>
               <span id="summary-h">Summary</span>
             </SectionTitle>
             <p className="text-[15px] leading-relaxed text-text/90">{inv.summary}</p>
-            {inv.steps.length > 0 && (
-              <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
-                {inv.steps.map((s) => (
-                  <li key={s.label} className={s.status === 'failed' ? 'text-bad' : undefined}>
-                    {s.label}{s.status === 'failed' ? ' (failed)' : ''}
-                  </li>
-                ))}
-              </ul>
-            )}
           </section>
 
           <section aria-labelledby="findings-h">
@@ -116,34 +146,14 @@ function Results({ inv }: { inv: Investigation }) {
 
           {inv.contract && <ContractSection inv={inv} />}
           {inv.liquidity && <LiquiditySection inv={inv} />}
+          {inv.wallet && <WalletSection inv={inv} />}
 
-          {inv.holders && (
-            <section aria-labelledby="holders-h">
-              <SectionTitle aside={<StatusBadge status={inv.holders.status} />}>
-                <span id="holders-h">Holders</span>
-              </SectionTitle>
-              <HolderChart holders={inv.holders.top} />
-              <p className="mt-2 text-xs text-muted">{inv.holders.method}</p>
-            </section>
-          )}
+          <NotesSection inv={inv} />
 
-          {inv.wallet && (
-            <section aria-labelledby="wallet-h">
-              <SectionTitle>
-                <span id="wallet-h">Wallet</span>
-              </SectionTitle>
-              <dl className="grid grid-cols-2 gap-5 sm:grid-cols-3">
-                <KV label="Balance" value={`${Number(inv.wallet.balanceNative).toFixed(4)} ${inv.network === 'avalanche' ? 'AVAX' : 'SOL'}`} />
-                <KV label="Transactions in window" value={inv.wallet.transactions.length} />
-                {inv.wallet.fundingSource && <KV label="Earliest inbound in window" value={shortAddress(inv.wallet.fundingSource)} mono />}
-              </dl>
-            </section>
-          )}
-
-          <ReportSection inv={inv} sections={report.sections} />
+          <ReportBlock inv={inv} sections={report.sections} />
         </div>
 
-        <aside className="space-y-12 lg:sticky lg:top-20 lg:self-start" aria-label="Score and assistant">
+        <aside className="space-y-12 lg:sticky lg:top-24 lg:self-start" aria-label="Score and assistant">
           <ScorePanel inv={inv} />
           <section aria-labelledby="unverified-h">
             <SectionTitle>
@@ -237,14 +247,7 @@ function FindingsList({ findings }: { findings: Finding[] }) {
                   <div className="text-sm font-medium">{f.title}</div>
                   <p className="mt-1 text-sm leading-relaxed text-muted">{f.detail}</p>
                   {f.value && <div className="mono mt-2 break-all text-xs text-text/80">{f.value}</div>}
-                  {f.evidence.length > 0 && (
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-xs text-muted hover:text-text">Evidence</summary>
-                      <ul className="mono mt-2 space-y-1 break-all text-[11px] text-muted">
-                        {f.evidence.map((e, i) => <li key={i}>{e}</li>)}
-                      </ul>
-                    </details>
-                  )}
+                  {f.evidence.length > 0 && <div className="mt-1.5 text-xs text-muted">{f.evidence.join(' · ')}</div>}
                 </div>
                 <div className="flex flex-col items-end gap-1.5 pt-0.5">
                   <SeverityText severity={f.severity} />
@@ -261,6 +264,7 @@ function FindingsList({ findings }: { findings: Finding[] }) {
 
 function ContractSection({ inv }: { inv: Investigation }) {
   const c = inv.contract!;
+  const supply = c.totalSupply !== undefined && c.decimals !== undefined ? formatAmount(c.totalSupply, c.decimals) : 'Not exposed';
   return (
     <section aria-labelledby="contract-h">
       <SectionTitle>
@@ -269,21 +273,21 @@ function ContractSection({ inv }: { inv: Investigation }) {
       <dl className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-3">
         <KV label="Name" value={c.name ?? 'Not exposed'} />
         <KV label="Symbol" value={c.symbol ?? 'Not exposed'} />
+        <KV label="Total supply" value={supply} mono />
         <KV label="Decimals" value={c.decimals ?? 'Not exposed'} />
-        <KV label="Bytecode" value={`${c.bytecodeSize} bytes`} />
-        <KV label="Owner" value={c.owner ?? 'Not exposed'} mono />
+        <KV label="Owner" value={c.owner ? (c.owner === '0x0000000000000000000000000000000000000000' ? 'Renounced' : c.owner) : 'Not exposed'} mono />
         <KV label="Paused" value={c.paused === undefined ? 'Not exposed' : c.paused ? 'Yes' : 'No'} />
-        <KV label="Upgradeable proxy" value={c.isProxy === undefined ? 'Not checked' : c.isProxy ? 'Yes (EIP-1967)' : 'No'} />
-        <KV label="Implementation" value={c.implementation ?? 'None'} mono />
+        <KV label="Upgradeable proxy" value={c.isProxy === undefined ? 'Not checked' : c.isProxy ? 'Yes' : 'No'} />
+        <KV label="Bytecode" value={`${c.bytecodeSize.toLocaleString('en-US')} bytes`} />
       </dl>
       <div className="mt-6">
-        <h3 className="mb-2 text-sm font-medium text-muted">Privileged functions found in bytecode</h3>
+        <h3 className="mb-2 text-sm font-medium text-muted">Privileged functions found in the code</h3>
         {c.detectedPrivileges.length ? (
           <ul className="mono flex flex-wrap gap-2 text-xs">
             {c.detectedPrivileges.map((p) => <li key={p} className="rounded border border-line-strong px-2 py-1">{p}</li>)}
           </ul>
         ) : (
-          <p className="text-sm text-muted">None of the scanned signatures matched. This does not rule out other privileged functions.</p>
+          <p className="text-sm text-muted">None of the common signatures matched. This does not rule out other privileged functions.</p>
         )}
       </div>
     </section>
@@ -329,40 +333,77 @@ function LiquiditySection({ inv }: { inv: Investigation }) {
   );
 }
 
-function HolderChart({ holders }: { holders: { address: string; percent: number }[] }) {
-  const data = useMemo(() => holders.map((h, i) => ({ name: `${i + 1}`, pct: h.percent, addr: h.address })), [holders]);
-  if (!data.length) return <p className="text-sm text-muted">No holder data.</p>;
+function WalletSection({ inv }: { inv: Investigation }) {
+  const w = inv.wallet!;
   return (
-    <div className="h-44">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -16 }}>
-          <XAxis dataKey="name" tick={{ fill: '#9298a5', fontSize: 11 }} axisLine={false} tickLine={false} />
-          <YAxis tick={{ fill: '#9298a5', fontSize: 11 }} axisLine={false} tickLine={false} unit="%" />
-          <Tooltip
-            cursor={{ fill: 'rgba(255,255,255,0.03)' }}
-            contentStyle={{ background: '#171a22', border: '1px solid #252936', borderRadius: 6, fontSize: 12 }}
-            formatter={(v: number) => `${v}%`}
-            labelFormatter={(_, p) => (p?.[0]?.payload as { addr?: string })?.addr ?? ''}
-          />
-          <Bar dataKey="pct" radius={[2, 2, 0, 0]}>
-            {data.map((_, i) => <Cell key={i} fill={i === 0 ? '#f05a36' : '#5d6370'} />)}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
+    <section aria-labelledby="wallet-h">
+      <SectionTitle>
+        <span id="wallet-h">Wallet activity</span>
+      </SectionTitle>
+      <dl className="grid grid-cols-2 gap-5 sm:grid-cols-3">
+        <KV label="Balance" value={`${Number(w.balanceNative).toFixed(4)} AVAX`} mono />
+        <KV label="Transfers in window" value={w.transactions.length} />
+        <KV label="Blocks checked" value={w.blocksScanned} />
+        {w.fundingSource && <KV label="Earliest inbound in window" value={shortAddress(w.fundingSource)} mono />}
+      </dl>
+      <Link to={`/wallet/${inv.address}`} className="mt-5 inline-block text-sm text-accent hover:underline">Open wallet activity</Link>
+    </section>
   );
 }
 
-function ShareButton({ inv }: { inv: Investigation }) {
+function NotesSection({ inv }: { inv: Investigation }) {
+  const [text, setText] = useState(inv.notes ?? '');
+  const [saved, setSaved] = useState(true);
+  const isDemo = inv.kind === 'demo';
+
+  useEffect(() => {
+    if (isDemo) return;
+    const t = setTimeout(() => {
+      if (text !== (inv.notes ?? '')) {
+        updateInvestigation(inv.id, { notes: text });
+        setSaved(true);
+      }
+    }, 600);
+    return () => clearTimeout(t);
+  }, [text, inv.id, inv.notes, isDemo]);
+
+  if (isDemo) return null;
+  return (
+    <section aria-labelledby="notes-h">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="notes-h" className="flex items-center gap-3 text-base font-semibold tracking-tight">
+          <span aria-hidden="true" className="h-4 w-[3px] rounded-full bg-accent shadow-[0_0_12px_rgba(240,90,54,0.7)]" />
+          Your notes
+        </h2>
+        <span className="text-xs text-muted">{saved ? 'Saved in this browser' : 'Saving'}</span>
+      </div>
+      <label htmlFor="notes" className="sr-only">Notes for this report</label>
+      <textarea
+        id="notes"
+        rows={4}
+        maxLength={4000}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setSaved(false);
+        }}
+        placeholder="Write what you found, what to check later, or who you spoke to."
+        className="input w-full resize-y px-3.5 py-3 text-sm leading-relaxed"
+      />
+    </section>
+  );
+}
+
+function ShareButton() {
   const [label, setLabel] = useState('Share');
   async function share() {
     const url = window.location.href;
     if (navigator.share) {
       try {
-        await navigator.share({ title: `ChainWitness: ${inv.address}`, text: inv.summary, url });
+        await navigator.share({ title: 'ChainWitness report', url });
         return;
       } catch {
-        return; // user cancelled
+        return;
       }
     }
     try {
@@ -380,7 +421,7 @@ function ShareButton({ inv }: { inv: Investigation }) {
   );
 }
 
-function ReportSection({ inv, sections }: { inv: Investigation; sections: ReportSection[] }) {
+function ReportBlock({ inv, sections }: { inv: Investigation; sections: ReportSection[] }) {
   const [copied, setCopied] = useState(false);
   const text = useMemo(() => toPlainText(buildReport(inv)), [inv]);
   const base = reportFileName(inv);
@@ -396,25 +437,35 @@ function ReportSection({ inv, sections }: { inv: Investigation; sections: Report
   }
 
   return (
-    <section aria-labelledby="report-h" className="border-t border-line pt-10">
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <section aria-labelledby="report-h" className="border-t border-line pt-12">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 id="report-h" className="text-glow text-lg font-semibold">Full report</h2>
-          <p className="mt-1 text-sm text-muted">A snapshot of this investigation as it ran. Copy it or download it.</p>
+          <p className="mt-1 text-sm text-muted">A snapshot of this report. Copy it, or download it in the format you need.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-secondary" onClick={copy}>{copied ? 'Copied' : 'Copy text'}</button>
-          <button type="button" className="btn btn-secondary" onClick={() => downloadText(`${base}.txt`, text)}>Download .txt</button>
-          <button type="button" className="btn btn-secondary" onClick={() => downloadText(`${base}.json`, JSON.stringify(inv, null, 2), 'application/json')}>Download .json</button>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadText(`${base}.txt`, text)}>
+            <Download size={15} /> Text
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadText(`${base}-findings.csv`, findingsCsv(inv), 'text/csv')}>
+            <Download size={15} /> Findings CSV
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => downloadText(`${base}.json`, JSON.stringify(inv, null, 2), 'application/json')}>
+            <Download size={15} /> JSON
+          </button>
         </div>
       </div>
 
-      <div className="space-y-10">
+      <div className="space-y-12">
         {sections.map((s) => (
           <div key={s.id}>
-            <h3 className="mb-3 border-b border-line pb-2 text-sm font-semibold">{s.title}</h3>
+            <h3 className="mb-4 flex items-center gap-2 border-b border-line pb-2 text-sm font-semibold">
+              {s.id === 'findings' || s.id === 'score' ? <Check size={14} className="text-muted" aria-hidden="true" /> : null}
+              {s.title}
+            </h3>
             {s.fields && s.fields.length > 0 && (
-              <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-[minmax(0,180px)_1fr]">
+              <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-[minmax(0,200px)_1fr]">
                 {s.fields.map((f, i) => (
                   <div key={`${f.label}-${i}`} className="contents">
                     <dt className="text-sm text-muted">{f.label}</dt>

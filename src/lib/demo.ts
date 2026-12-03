@@ -2,50 +2,49 @@ import { scoreFindings } from './risk/score';
 import type { Finding, Investigation } from './types';
 
 /**
- * DEMO INVESTIGATION. This is synthetic, hand-written example data for showing the UI.
- * It does not come from any chain. It is never saved to history and is always labelled DEMO.
+ * SAMPLE REPORT. Synthetic, hand-written example data for showing the layout.
+ * It does not come from any chain. It is never saved to history and is always labelled.
  */
 const findings: Finding[] = [
-  { id: 'demo-class', title: 'Smart contract', detail: 'Contract code is deployed here.', category: 'classification', status: 'Verified', severity: 'info', evidence: ['demo fixture'] },
-  { id: 'demo-owner', title: 'Active owner account', detail: 'A single owner address controls owner-only functions.', category: 'admin_privileges', status: 'Verified', severity: 'medium', value: '0xDEMO…0001', evidence: ['demo fixture: eth_call owner()'] },
-  { id: 'demo-mint', title: 'Mint capability', detail: 'A mint function is present in bytecode, so supply may increase.', category: 'admin_privileges', status: 'Inferred', severity: 'high', value: 'mint(address,uint256)', evidence: ['demo fixture: selector scan'] },
-  { id: 'demo-proxy', title: 'Upgradeable proxy (EIP-1967)', detail: 'Logic can be replaced after review.', category: 'contract_security', status: 'Verified', severity: 'high', value: '0xDEMO…0002', evidence: ['demo fixture: getStorageAt'] },
-  { id: 'demo-pool', title: '1 WAVAX pool found', detail: 'Pair on Pangolin with a thin WAVAX reserve.', category: 'liquidity', status: 'Verified', severity: 'high', value: 'Pangolin', evidence: ['demo fixture: getPair'] },
-  { id: 'demo-holders', title: 'Holder concentration', detail: 'Not computed in the demo.', category: 'holder_concentration', status: 'Unavailable', severity: 'info', evidence: [] },
-  { id: 'demo-paused', title: 'Pause switch not triggered', detail: 'A pause function exists and is currently off.', category: 'admin_privileges', status: 'Verified', severity: 'low', evidence: ['demo fixture: paused()'] },
+  { id: 'sample-class', title: 'Smart contract', detail: 'Contract code is deployed at this address.', category: 'classification', status: 'Verified', severity: 'info', evidence: ['Sample'] },
+  { id: 'sample-owner', title: 'Active owner account', detail: 'A single owner address controls owner-only functions.', category: 'admin_privileges', status: 'Verified', severity: 'medium', value: '0x…0001', evidence: ['Sample'] },
+  { id: 'sample-mint', title: 'Mint capability', detail: 'A mint function is present in the contract code, so supply may increase.', category: 'admin_privileges', status: 'Inferred', severity: 'high', value: 'mint(address,uint256)', evidence: ['Sample'] },
+  { id: 'sample-proxy', title: 'Upgradeable proxy', detail: 'The logic can be replaced after review.', category: 'contract_security', status: 'Verified', severity: 'high', value: '0x…0002', evidence: ['Sample'] },
+  { id: 'sample-pool', title: '1 WAVAX pool found', detail: 'A pair on a known exchange with a thin WAVAX reserve.', category: 'liquidity', status: 'Verified', severity: 'info', value: 'Pangolin', evidence: ['Sample'] },
+  { id: 'sample-thin', title: 'Thin WAVAX liquidity', detail: 'The pool holds less than 50 WAVAX. Small sells can move the price sharply.', category: 'liquidity', status: 'Inferred', severity: 'high', evidence: ['Sample'] },
+  { id: 'sample-pause', title: 'Pause switch is off', detail: 'A pause function exists and is currently not active.', category: 'admin_privileges', status: 'Verified', severity: 'low', evidence: ['Sample'] },
 ];
 
-const risk = scoreFindings(findings, {}, ['Demo data. Not a real investigation.']);
+const risk = scoreFindings(findings, {}, ['Sample data. Not a real investigation.']);
 
 export const DEMO_INVESTIGATION: Investigation = {
-  id: 'demo-investigation',
+  id: 'sample-investigation',
   kind: 'demo',
   network: 'avalanche',
-  address: 'DEMO-NOT-A-REAL-ADDRESS',
+  address: '0x5a1e0000000000000000000000000000000000d0',
   addressType: 'Token',
   startedAt: '2026-01-01T00:00:00.000Z',
   finishedAt: '2026-01-01T00:00:01.000Z',
   findings,
-  unavailable: [{ id: 'holders', title: 'Holder concentration', reason: 'Demo: no holder data.' }],
+  unavailable: [{ id: 'holders', title: 'Holder concentration', reason: 'Not computed in the sample.' }],
   contract: {
     isContract: true,
     bytecodeSize: 9000,
-    name: 'Demo Token',
-    symbol: 'DEMO',
+    name: 'Sample Token',
+    symbol: 'SMPL',
     decimals: 18,
-    owner: '0xDEMO…0001',
+    totalSupply: '1000000000000000000000000',
+    owner: '0x0000000000000000000000000000000000000001',
     paused: false,
     isProxy: true,
-    implementation: '0xDEMO…0002',
+    implementation: '0x0000000000000000000000000000000000000002',
     detectedPrivileges: ['mint(address,uint256)', 'pause()'],
   },
-  liquidity: { pools: [{ dex: 'Pangolin', pair: '0xDEMO…0003', quoteToken: 'WAVAX', reserveToken: '0', reserveQuote: '12000000000000000000' }], status: 'Verified', note: 'Demo fixture.' },
+  liquidity: {
+    pools: [{ dex: 'Pangolin', pair: '0x0000000000000000000000000000000000000003', quoteToken: 'WAVAX', reserveToken: '0', reserveQuote: '12000000000000000000' }],
+    status: 'Verified',
+    note: 'Sample data.',
+  },
   risk,
-  summary: 'DEMO: synthetic example of a contract with an active owner, mint capability and an upgradeable proxy. It does not describe any real token.',
-  steps: [
-    { label: 'Validate address', status: 'done' },
-    { label: 'Detect address type', status: 'done' },
-    { label: 'Fetch contract data', status: 'done' },
-    { label: 'Score risk', status: 'done' },
-  ],
+  summary: 'Sample report of a token with an active owner, mint capability and an upgradeable proxy. It does not describe any real token.',
 };

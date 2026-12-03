@@ -1,68 +1,52 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ExternalLink, Network as NetworkIcon, Search } from 'lucide-react';
+import { Bookmark, Search, Wallet as WalletIcon } from 'lucide-react';
 import RelationshipGraph from '../components/RelationshipGraph';
-import RpcSettings from '../components/RpcSettings';
-import { Card, EmptyState, ErrorBanner, KV, SectionTitle, Spinner, StatusBadge } from '../components/ui';
+import { EmptyState, ErrorBanner, KV, SectionTitle, Spinner } from '../components/ui';
 import { avalancheClient, errorText } from '../lib/avalanche/client';
 import { scanWallet } from '../lib/avalanche/wallet';
-import { analyseSolana } from '../lib/solana/inspect';
-import { rpcFor } from '../lib/chains';
+import { activeRpc } from '../lib/chains';
 import { friendlyChainError } from '../lib/api';
-import { detectNetwork, shortAddress } from '../lib/validate';
+import { classifyInput, shortAddress, normaliseAddress } from '../lib/validate';
+import { addToWatchlist, isWatched, removeFromWatchlist } from '../lib/storage';
+import { formatAmount } from '../lib/format';
 import type { Address } from 'viem';
-import type { Network, WalletIntel } from '../lib/types';
+import type { WalletIntel } from '../lib/types';
 
 type LoadState =
   | { kind: 'idle' }
   | { kind: 'loading'; progress?: string }
   | { kind: 'error'; message: string }
-  | { kind: 'contract'; message: string }
-  | { kind: 'ready'; wallet: WalletIntel | null; solanaNote?: string };
+  | { kind: 'contract' }
+  | { kind: 'ready'; wallet: WalletIntel };
 
 export default function WalletPage() {
-  const params = useParams();
+  const { address } = useParams();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>({ kind: 'idle' });
-  const [reloadKey, setReloadKey] = useState(0);
-  const network = (params.network as Network | undefined) ?? undefined;
-  const address = params.address;
+  const [watched, setWatched] = useState(() => (address ? isWatched(address) : false));
 
   useEffect(() => {
-    if (!network || !address) return;
+    if (!address) return;
     let cancelled = false;
     setState({ kind: 'loading' });
+    setWatched(isWatched(address));
 
     (async () => {
       try {
-        const rpc = rpcFor(network);
-        if (network === 'avalanche') {
-          const client = avalancheClient(rpc);
-          const code = await client.getCode({ address: address as Address });
-          if (cancelled) return;
-          if (code && code !== '0x') {
-            setState({ kind: 'contract', message: 'This is a contract, not a wallet. Use the investigation report instead.' });
-            return;
-          }
-          const wallet = await scanWallet(client, address as Address, 100, (n, t) => {
-            if (!cancelled) setState({ kind: 'loading', progress: `Scanning block ${n} of ${t}` });
-          });
-          if (!cancelled) setState({ kind: 'ready', wallet });
-        } else {
-          const s = await analyseSolana(rpc, address);
-          if (cancelled) return;
-          if (s.addressType !== 'Wallet' && s.addressType !== 'Account') {
-            setState({ kind: 'contract', message: `This Solana address is a ${s.addressType.toLowerCase()}. Use the investigation report for token details.` });
-            return;
-          }
-          setState({
-            kind: 'ready',
-            wallet: s.wallet ?? null,
-            solanaNote: 'Solana graph needs parsed transaction details, which this version does not fetch. Only the 25 most recent signatures are listed.',
-          });
+        const client = avalancheClient(activeRpc());
+        const code = await client.getCode({ address: address as Address });
+        if (cancelled) return;
+        if (code && code !== '0x') {
+          setState({ kind: 'contract' });
+          return;
         }
+        const wallet = await scanWallet(client, address as Address, 100, (n, t) => {
+          if (!cancelled) setState({ kind: 'loading', progress: `Scanning block ${n} of ${t}` });
+        });
+        if (!cancelled) setState({ kind: 'ready', wallet });
       } catch (e) {
         if (!cancelled) setState({ kind: 'error', message: friendlyChainError(errorText(e)) });
       }
@@ -71,145 +55,195 @@ export default function WalletPage() {
     return () => {
       cancelled = true;
     };
-  }, [network, address, reloadKey]);
+  }, [address]);
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
-    const check = detectNetwork(query, 'avalanche');
-    if (!check.ok) return setFormError(check.error);
-    navigate(`/wallet/${check.network}/${query.trim().toLowerCase().startsWith('0x') ? query.trim().toLowerCase() : query.trim()}`);
+    const check = classifyInput(query);
+    if (!check.ok || check.kind !== 'address') {
+      setFormError(check.ok ? 'Enter a wallet address, not a transaction hash.' : check.error);
+      return;
+    }
+    navigate(`/wallet/${normaliseAddress(query)}`);
   }
 
-  const search = (
-    <form onSubmit={onSubmit} className="flex flex-col sm:flex-row gap-3" aria-label="Look up a wallet">
-      <div className="relative flex-1">
-        <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
-        <label htmlFor="wallet-q" className="sr-only">Wallet address</label>
-        <input id="wallet-q" className="input w-full pl-10 pr-3 py-2.5 mono text-sm" placeholder="0x… or Solana wallet" value={query} onChange={(e) => setQuery(e.target.value)} />
-      </div>
-      <button type="submit" disabled={!query.trim()} className="btn btn-primary h-10">Look up</button>
-    </form>
-  );
+  function toggleWatch() {
+    if (!address) return;
+    if (watched) removeFromWatchlist(address);
+    else addToWatchlist(address);
+    setWatched(!watched);
+  }
 
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold tracking-tight">Wallet Intelligence</h1>
-        <p className="text-muted text-sm mt-1">Balances, recent transactions and counterparties, read live from public RPC.</p>
+    <div className="space-y-10">
+      <header className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h1 className="text-glow text-3xl font-semibold tracking-tight sm:text-4xl">Wallet activity</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
+            Balance, recent transfers and counterparties for an Avalanche wallet. Only the most recent blocks are checked.
+          </p>
+        </div>
+        {address && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-secondary" onClick={toggleWatch}>
+              <Bookmark size={15} /> {watched ? 'Watching' : 'Watch'}
+            </button>
+            <Link to={`/?q=${address}`} className="btn btn-primary">Investigate</Link>
+          </div>
+        )}
       </header>
 
-      <Card>
-        {search}
-        {formError && <p className="text-xs text-bad mt-2">{formError}</p>}
-        <div className="mt-3"><RpcSettings network={network ?? 'avalanche'} onChange={() => setReloadKey((k) => k + 1)} /></div>
-      </Card>
+      <form onSubmit={onSubmit} aria-label="Look up a wallet" className="flex flex-col gap-2 sm:flex-row">
+        <label htmlFor="wallet-q" className="sr-only">Wallet address</label>
+        <div className="relative flex-1">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
+          <input
+            id="wallet-q"
+            className="input mono h-11 w-full pl-10 pr-3 text-sm"
+            placeholder="0x…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+        <button type="submit" disabled={!query.trim()} className="btn btn-secondary h-11">Look up</button>
+      </form>
+      {formError && <p role="alert" className="text-sm text-warn">{formError}</p>}
 
-      {!network || !address ? (
-        <Card>
-          <EmptyState icon={<NetworkIcon size={22} />} title="No wallet selected">Enter an address above. You can also start from an investigation report.</EmptyState>
-        </Card>
+      {!address ? (
+        <EmptyState icon={<WalletIcon size={22} />} title="No wallet selected">
+          Enter an address above, or open one from a report.
+        </EmptyState>
       ) : (
         <>
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted">Wallet</span>
-            <code className="mono text-xs break-all">{address}</code>
-            <span className="text-xs text-muted">· {network === 'avalanche' ? 'Avalanche' : 'Solana'}</span>
-          </div>
-
+          <p className="mono break-all text-sm text-muted">{address}</p>
           {state.kind === 'loading' && (
-            <Card><div className="flex items-center gap-3 text-sm text-muted py-6 justify-center"><Spinner /> {state.progress ?? 'Loading wallet data…'}</div></Card>
+            <div className="flex items-center gap-3 py-10 text-sm text-muted" role="status">
+              <Spinner /> {state.progress ?? 'Loading wallet activity'}
+            </div>
           )}
-          {state.kind === 'error' && <ErrorBanner message={`Could not load this wallet. ${state.message}`} />}
+          {state.kind === 'error' && <ErrorBanner message={state.message} />}
           {state.kind === 'contract' && (
-            <Card><EmptyState icon={<NetworkIcon size={22} />} title="Not a wallet" action={<Link to="/" className="btn btn-secondary h-9">Investigate it instead</Link>}>{state.message}</EmptyState></Card>
+            <EmptyState title="This is a contract, not a wallet" action={<Link to={`/?q=${address}`} className="btn btn-secondary">Investigate the contract</Link>}>
+              Contracts are reported on the investigation page.
+            </EmptyState>
           )}
-          {state.kind === 'ready' && <WalletView wallet={state.wallet} network={network} address={address} solanaNote={state.solanaNote} />}
+          {state.kind === 'ready' && <WalletView wallet={state.wallet} address={address} />}
         </>
       )}
     </div>
   );
 }
 
-function WalletView({ wallet, network, address, solanaNote }: { wallet: WalletIntel | null; network: Network; address: string; solanaNote?: string }) {
-  const unit = network === 'avalanche' ? 'AVAX' : 'SOL';
-  const explorerTx = (hash: string) => (network === 'avalanche' ? `https://snowtrace.io/tx/${hash}` : `https://solscan.io/tx/${hash}`);
-  if (!wallet) return <Card><EmptyState icon={<NetworkIcon size={22} />} title="No wallet data">The RPC returned no balance or history for this address.</EmptyState></Card>;
-
+function WalletView({ wallet, address }: { wallet: WalletIntel; address: string }) {
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <KV label={`Balance (${unit})`} value={<span className="text-2xl font-semibold">{Number(wallet.balanceNative).toFixed(4)}</span>} />
-        </Card>
-        <Card>
-          <KV label={network === 'avalanche' ? 'Nonce (sent txs)' : 'Recent signatures'} value={<span className="text-2xl font-semibold">{network === 'avalanche' ? wallet.nonce : wallet.transactions.length}</span>} />
-        </Card>
-        <Card>
-          <KV label="Scanned window" value={network === 'avalanche' ? `${wallet.blocksScanned} blocks (from ${wallet.scanFromBlock})` : 'Last 25 signatures'} />
-        </Card>
-      </div>
+    <div className="space-y-12">
+      <dl className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
+        <div className="bg-card p-5">
+          <dt className="text-xs text-muted">Balance</dt>
+          <dd className="mt-2 text-2xl font-semibold tabular-nums">{Number(wallet.balanceNative).toFixed(4)} <span className="text-base text-muted">AVAX</span></dd>
+        </div>
+        <div className="bg-card p-5">
+          <dt className="text-xs text-muted">Transactions sent</dt>
+          <dd className="mt-2 text-2xl font-semibold tabular-nums">{wallet.nonce}</dd>
+        </div>
+        <div className="bg-card p-5">
+          <dt className="text-xs text-muted">Recent transfers</dt>
+          <dd className="mt-2 text-2xl font-semibold tabular-nums">{wallet.transactions.length}</dd>
+          <dd className="mt-1 text-xs text-muted">in the last {wallet.blocksScanned} blocks</dd>
+        </div>
+      </dl>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <SectionTitle>Funding trail</SectionTitle>
+      <div className="grid gap-12 lg:grid-cols-2">
+        <section aria-labelledby="funding-h">
+          <SectionTitle>
+            <span id="funding-h">Funding source</span>
+          </SectionTitle>
           {wallet.fundingSource ? (
-            <div className="space-y-2 text-sm">
-              <p className="text-muted text-xs">Earliest inbound AVAX transfer <em>inside the scanned window</em>. The true first funder may be older.</p>
-              <div className="mono break-all rounded-lg border border-line bg-bg2 p-3 text-xs">{wallet.fundingSource}</div>
-              <StatusBadge status="Verified" />
+            <div className="space-y-3">
+              <p className="text-sm text-muted">
+                The first incoming AVAX transfer in the checked blocks. The true first funder may be older.
+              </p>
+              <div className="mono break-all rounded-md border border-line bg-surface p-3 text-sm">{wallet.fundingSource}</div>
+              <Link to={`/?q=${wallet.fundingSource}`} className="inline-block text-sm text-accent hover:underline">Investigate this address</Link>
             </div>
           ) : (
-            <p className="text-sm text-muted">{network === 'avalanche' ? 'No inbound native transfer found in the scanned window.' : 'Funding trail is not derived for Solana in this version.'}</p>
+            <p className="text-sm text-muted">No incoming AVAX transfer was found in the checked blocks.</p>
           )}
-        </Card>
-        <Card>
-          <SectionTitle>Known contract interactions</SectionTitle>
+        </section>
+
+        <section aria-labelledby="known-h">
+          <SectionTitle>
+            <span id="known-h">Known contracts used</span>
+          </SectionTitle>
           {wallet.knownContractsTouched.length ? (
-            <ul className="space-y-1.5 text-sm">{wallet.knownContractsTouched.map((k) => <li key={k} className="mono text-xs break-all">{k}</li>)}</ul>
-          ) : <p className="text-sm text-muted">No interactions with the known contracts list (WAVAX, Trader Joe v1, Pangolin) in the scanned window.</p>}
-        </Card>
+            <ul className="space-y-2 text-sm">
+              {wallet.knownContractsTouched.map((k) => <li key={k} className="mono break-all text-xs">{k}</li>)}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted">No interactions with the known contracts in the checked blocks.</p>
+          )}
+        </section>
       </div>
 
-      <Card>
-        <SectionTitle>Token transfers</SectionTitle>
-        <p className="text-sm text-muted">Not available. Token transfer history needs an explorer index or log scan that public RPC cannot provide reliably. This section is intentionally empty rather than estimated.</p>
-        <div className="mt-2"><StatusBadge status="Unavailable" /></div>
-      </Card>
+      <section aria-labelledby="tokens-h">
+        <SectionTitle>
+          <span id="tokens-h">Token transfers</span>
+        </SectionTitle>
+        <p className="text-sm text-muted">
+          Not shown. Token transfer history needs an indexed history, which this version does not have, so no partial list is displayed.
+        </p>
+      </section>
 
-      <Card>
-        <SectionTitle>Transactions</SectionTitle>
+      <section aria-labelledby="tx-h">
+        <SectionTitle>
+          <span id="tx-h">Transfers</span>
+        </SectionTitle>
         {wallet.transactions.length === 0 ? (
-          <EmptyState icon={<NetworkIcon size={22} />} title="No transactions in the scanned window">
-            {network === 'avalanche' ? `No native transfers touched this address in the last ${wallet.blocksScanned} blocks. Older history is not covered.` : 'This account has no recent signatures.'}
+          <EmptyState title="No transfers in the checked blocks">
+            No native AVAX transfers involved this address in the last {wallet.blocksScanned} blocks.
           </EmptyState>
         ) : (
-          <div className="overflow-x-auto -mx-2">
-            <table className="w-full text-sm min-w-[520px]">
-              <thead className="text-xs text-muted text-left">
-                <tr><th className="px-2 py-2 font-medium">Hash</th><th className="px-2 py-2 font-medium">Direction</th><th className="px-2 py-2 font-medium">Counterparty</th><th className="px-2 py-2 font-medium text-right">Value</th><th className="px-2 py-2 font-medium text-right">Block</th></tr>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] text-sm">
+              <thead className="text-left text-xs text-muted">
+                <tr className="border-b border-line">
+                  <th className="py-2 pr-4 font-normal">Transaction</th>
+                  <th className="py-2 pr-4 font-normal">Direction</th>
+                  <th className="py-2 pr-4 font-normal">Counterparty</th>
+                  <th className="py-2 pr-4 text-right font-normal">Value</th>
+                  <th className="py-2 text-right font-normal">Block</th>
+                </tr>
               </thead>
-              <tbody className="divide-y divide-line">
+              <tbody>
                 {wallet.transactions.slice(0, 50).map((t) => (
-                  <tr key={t.hash} className="hover:bg-white/[0.02]">
-                    <td className="px-2 py-2 mono text-xs"><a href={explorerTx(t.hash)} target="_blank" rel="noreferrer" className="hover:text-accent inline-flex items-center gap-1">{shortAddress(t.hash)} <ExternalLink size={11} /></a></td>
-                    <td className="px-2 py-2 text-xs">{t.direction === 'in' ? 'In' : t.direction === 'out' ? 'Out' : t.direction === 'self' ? 'Self/Program' : ''}</td>
-                    <td className="px-2 py-2 mono text-xs">{t.direction === 'in' ? shortAddress(t.from) : t.to ? shortAddress(t.to) : '—'}</td>
-                    <td className="px-2 py-2 mono text-xs text-right">{network === 'avalanche' ? `${Number(t.valueNative).toFixed(4)}` : '—'}</td>
-                    <td className="px-2 py-2 mono text-xs text-right">{t.blockNumber || '—'}</td>
+                  <tr key={t.hash} className="border-b border-line last:border-0 hover:bg-white/[0.02]">
+                    <td className="py-3 pr-4">
+                      <Link to={`/transactions/${t.hash}`} className="mono text-xs text-accent hover:underline">{shortAddress(t.hash)}</Link>
+                    </td>
+                    <td className="py-3 pr-4 text-xs text-muted">{t.direction === 'in' ? 'Received' : t.direction === 'out' ? 'Sent' : 'Self'}</td>
+                    <td className="mono py-3 pr-4 text-xs">{t.direction === 'in' ? shortAddress(t.from) : t.to ? shortAddress(t.to) : '—'}</td>
+                    <td className="mono py-3 pr-4 text-right text-xs tabular-nums">{formatAmount(BigInt(Math.round(Number(t.valueNative) * 1e18)), 18, 4)}</td>
+                    <td className="mono py-3 text-right text-xs tabular-nums">{t.blockNumber.toLocaleString('en-US')}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </Card>
+      </section>
 
-      <Card>
-        <SectionTitle>Relationship graph</SectionTitle>
-        {solanaNote && network === 'solana' ? <p className="text-sm text-muted">{solanaNote}</p> : <RelationshipGraph centre={address} txs={wallet.transactions} />}
-        <p className="text-[11px] text-muted mt-3">Every edge is backed by a real native transfer in the scanned window. No edges are inferred.</p>
-      </Card>
+      <section aria-labelledby="graph-h">
+        <SectionTitle>
+          <span id="graph-h">Counterparties</span>
+        </SectionTitle>
+        <RelationshipGraph centre={address} txs={wallet.transactions} />
+        <p className="mt-3 text-xs text-muted">Each line is a transfer seen in the checked blocks.</p>
+      </section>
+
+      <KV label="Address" value={address} mono />
     </div>
   );
 }

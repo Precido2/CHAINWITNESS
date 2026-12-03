@@ -1,15 +1,14 @@
 import type { ChatMessage, Investigation } from './types';
 
-export const API_MISSING_MESSAGE =
-  'The ChainWitness API is not running on this site. Solana lookups and the assistant need it. Run `npm run dev` locally, or `npm start` after `npm run build` on a server.';
+/** Shown to visitors. Operational detail stays in the server logs. */
+export const SERVICE_UNAVAILABLE = 'This feature is temporarily unavailable. Try again in a few minutes.';
 
 export interface ChatResponse {
   reply: string;
   fallback: boolean;
-  error?: string;
 }
 
-/** Sends the structured investigation and question to the backend. The browser never holds a model key. */
+/** Sends the structured report and a question to the backend. The browser never holds a model key. */
 export async function askInvestigator(inv: Investigation, question: string, history: ChatMessage[]): Promise<ChatResponse> {
   let res: Response;
   try {
@@ -23,29 +22,31 @@ export async function askInvestigator(inv: Investigation, question: string, hist
       }),
     });
   } catch {
-    throw new Error(API_MISSING_MESSAGE);
+    throw new Error(SERVICE_UNAVAILABLE);
   }
   const isJson = res.headers.get('content-type')?.includes('application/json') ?? false;
-  if (!isJson || res.status === 404) throw new Error(API_MISSING_MESSAGE);
+  if (!isJson) throw new Error(SERVICE_UNAVAILABLE);
   const data = (await res.json()) as Partial<ChatResponse> & { error?: string };
-  if (!data.reply) throw new Error(data.error ?? `The assistant request failed (HTTP ${res.status}).`);
-  return { reply: data.reply, fallback: !!data.fallback, error: data.error };
+  if (!data.reply) throw new Error(data.error ?? 'The assistant could not answer. Try rephrasing the question.');
+  return { reply: data.reply, fallback: !!data.fallback };
 }
 
-/** Returns true when the API answers its health route with JSON. */
-export async function apiAvailable(): Promise<{ ok: boolean; ai: boolean }> {
+/** True when the service answers its health route. */
+export async function serviceOnline(): Promise<boolean> {
   try {
     const r = await fetch('/api/health');
-    if (!r.headers.get('content-type')?.includes('application/json')) return { ok: false, ai: false };
-    return (await r.json()) as { ok: boolean; ai: boolean };
+    return r.headers.get('content-type')?.includes('application/json') === true && r.ok;
   } catch {
-    return { ok: false, ai: false };
+    return false;
   }
 }
 
-/** Maps low-level RPC failures to a message the user can act on. */
+/** Turns low-level failures into a message a visitor can act on. Raw error text is never shown. */
 export function friendlyChainError(message: string): string {
-  if (/\b404\b|could not be found|not found/i.test(message)) return API_MISSING_MESSAGE;
-  if (/failed to fetch|networkerror|load failed/i.test(message)) return 'The RPC endpoint could not be reached. Check your connection or the RPC URL in settings.';
-  return message;
+  if (/failed to fetch|networkerror|load failed|timeout|timed out/i.test(message)) {
+    return 'The network did not respond. Check your connection, then try again. You can also set a different RPC endpoint in settings.';
+  }
+  if (/429|rate/i.test(message)) return 'The network is rate-limiting requests right now. Wait a moment and try again.';
+  if (/invalid|not a valid/i.test(message)) return message;
+  return 'The lookup could not be completed. Try again shortly.';
 }

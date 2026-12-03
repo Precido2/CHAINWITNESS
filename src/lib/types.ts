@@ -1,4 +1,4 @@
-export type Network = 'avalanche' | 'solana';
+export type Network = 'avalanche';
 
 /** Evidence status. Missing data is never treated as a pass. */
 export type Status = 'Verified' | 'Inferred' | 'Unavailable' | 'Failed';
@@ -21,9 +21,9 @@ export interface Finding {
   category: Category | 'classification';
   status: Status;
   severity: Severity;
-  /** Optional value shown in the UI, e.g. owner address or top-holder %. */
+  /** Optional value shown to the user, e.g. owner address or a count. */
   value?: string;
-  /** Raw evidence: tx hashes, call names, account addresses, RPC method. */
+  /** Short, human-readable source notes. No raw call data. */
   evidence: string[];
 }
 
@@ -45,8 +45,6 @@ export interface ContractInfo {
   isProxy?: boolean;
   implementation?: string;
   admin?: string;
-  hasDelegatecall?: boolean;
-  hasSelfdestruct?: boolean;
   detectedPrivileges: string[];
 }
 
@@ -106,24 +104,51 @@ export interface Investigation {
   kind: 'real' | 'demo';
   network: Network;
   address: string;
-  addressType: 'EOA' | 'Contract' | 'Token' | 'Wallet' | 'Program' | 'Mint' | 'Account';
-  rpcUrl?: string;
+  addressType: 'EOA' | 'Contract' | 'Token' | 'Wallet';
   startedAt: string;
   finishedAt?: string;
   findings: Finding[];
   unavailable: UnavailableCheck[];
   contract?: ContractInfo;
-  holders?: { totalSupply?: string; top: HolderInfo[]; method: string; status: Status };
   liquidity?: { pools: PoolInfo[]; status: Status; note: string };
   wallet?: WalletIntel;
   risk: RiskScore;
   summary: string;
-  steps: { label: string; status: 'done' | 'skipped' | 'failed' }[];
+  /** Private notes the user writes on their own report. Stored only in this browser. */
+  notes?: string;
+}
+
+export interface TransactionReport {
+  hash: string;
+  status: 'Success' | 'Reverted' | 'Pending';
+  blockNumber?: number;
+  timestamp?: string;
+  from: string;
+  to: string | null;
+  createdContract?: string;
+  valueAvax: string;
+  feeAvax?: string;
+  gasUsed?: string;
+  /** Known method name from a small built-in list, when the selector matches. */
+  method?: string;
+  selector?: string;
+  inputBytes: number;
+  toIsContract: boolean;
+  checkedAt: string;
+}
+
+export interface WatchEntry {
+  address: string;
+  addedAt: string;
+  lastInvestigationId?: string;
+  lastScore?: number;
+  lastRating?: RiskScore['rating'];
+  lastCheckedAt?: string;
 }
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
-  /** True when the reply came from deterministic fallback, not the model. */
+  /** True when the reply came from the built-in evidence summary, not the model. */
   fallback?: boolean;
 }

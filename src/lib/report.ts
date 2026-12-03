@@ -1,6 +1,5 @@
 import { formatAmount, yesNo } from './format';
-import { shortAddress } from './validate';
-import type { Investigation } from './types';
+import type { Investigation, TransactionReport } from './types';
 
 export interface ReportField {
   label: string;
@@ -20,7 +19,6 @@ export interface Report {
   sections: ReportSection[];
 }
 
-const NETWORK_NAME = { avalanche: 'Avalanche C-Chain', solana: 'Solana' } as const;
 const ZERO = '0x0000000000000000000000000000000000000000';
 
 function when(iso: string) {
@@ -32,7 +30,7 @@ export function buildReport(inv: Investigation): Report {
   const c = inv.contract;
   const tokenName = c?.name && c?.symbol ? `${c.name} (${c.symbol})` : c?.symbol ?? c?.name;
   const title = tokenName ? `${tokenName} report` : `${inv.addressType} report`;
-  const subtitle = `${inv.address} on ${NETWORK_NAME[inv.network]}`;
+  const subtitle = `${inv.address} · Avalanche C-Chain`;
   const sections: ReportSection[] = [];
 
   sections.push({
@@ -40,11 +38,9 @@ export function buildReport(inv: Investigation): Report {
     title: 'Overview',
     fields: [
       { label: 'Address', value: inv.address },
-      { label: 'Network', value: NETWORK_NAME[inv.network] },
       { label: 'Classification', value: inv.addressType },
       { label: 'Checked', value: when(inv.finishedAt ?? inv.startedAt) },
-      ...(inv.rpcUrl ? [{ label: 'RPC endpoint', value: inv.rpcUrl }] : []),
-      ...(inv.kind === 'demo' ? [{ label: 'Data', value: 'Synthetic demo. Not a real investigation.' }] : []),
+      ...(inv.kind === 'demo' ? [{ label: 'Data', value: 'Sample. Not a real investigation.' }] : []),
     ],
   });
 
@@ -69,7 +65,7 @@ export function buildReport(inv: Investigation): Report {
 
   if (c) {
     const supply =
-      c.totalSupply !== undefined && c.decimals !== undefined ? formatAmount(c.totalSupply, c.decimals) : c.totalSupply ?? 'Not checked';
+      c.totalSupply !== undefined && c.decimals !== undefined ? formatAmount(c.totalSupply, c.decimals) : 'Not exposed';
     sections.push({
       id: 'contract',
       title: 'Contract',
@@ -78,16 +74,13 @@ export function buildReport(inv: Investigation): Report {
         { label: 'Symbol', value: c.symbol ?? 'Not exposed' },
         { label: 'Decimals', value: c.decimals !== undefined ? String(c.decimals) : 'Not exposed' },
         { label: 'Total supply', value: supply },
-        { label: 'Bytecode size', value: `${c.bytecodeSize} bytes` },
-        {
-          label: 'Owner',
-          value: !c.owner ? 'Not exposed' : c.owner.toLowerCase() === ZERO ? 'Renounced (zero address)' : c.owner,
-        },
+        { label: 'Owner', value: !c.owner ? 'Not exposed' : c.owner.toLowerCase() === ZERO ? 'Renounced' : c.owner },
         { label: 'Paused', value: c.paused === undefined ? 'Not exposed' : yesNo(c.paused) },
-        { label: 'Upgradeable proxy', value: yesNo(c.isProxy, 'Not checked') + (c.implementation ? ` (implementation ${c.implementation})` : '') },
+        { label: 'Upgradeable proxy', value: yesNo(c.isProxy, 'Not checked') },
+        ...(c.admin ? [{ label: 'Proxy admin', value: c.admin }] : []),
         {
           label: 'Privileged functions',
-          value: c.detectedPrivileges.length ? c.detectedPrivileges.join(', ') : 'None of the scanned signatures matched',
+          value: c.detectedPrivileges.length ? c.detectedPrivileges.join(', ') : 'None found in the contract code',
         },
       ],
     });
@@ -120,22 +113,13 @@ export function buildReport(inv: Investigation): Report {
     });
   }
 
-  if (inv.holders) {
-    sections.push({
-      id: 'holders',
-      title: 'Holders',
-      fields: inv.holders.top.map((h, i) => ({ label: `Holder ${i + 1}`, value: `${h.address}, ${h.percent}%` })),
-      lines: [inv.holders.method],
-    });
-  }
-
   if (inv.wallet) {
     sections.push({
       id: 'wallet',
-      title: 'Wallet',
+      title: 'Wallet activity',
       fields: [
-        { label: 'Balance', value: `${Number(inv.wallet.balanceNative).toFixed(4)} ${inv.network === 'avalanche' ? 'AVAX' : 'SOL'}` },
-        { label: 'Transactions in window', value: String(inv.wallet.transactions.length) },
+        { label: 'Balance', value: `${Number(inv.wallet.balanceNative).toFixed(4)} AVAX` },
+        { label: 'Transfers in window', value: String(inv.wallet.transactions.length) },
         ...(inv.wallet.fundingSource ? [{ label: 'Earliest inbound in window', value: inv.wallet.fundingSource }] : []),
       ],
     });
@@ -148,15 +132,6 @@ export function buildReport(inv: Investigation): Report {
     lines: inv.unavailable.length ? undefined : ['Every check returned evidence.'],
   });
 
-  const withEvidence = inv.findings.filter((f) => f.evidence.length > 0);
-  if (withEvidence.length) {
-    sections.push({
-      id: 'evidence',
-      title: 'Technical evidence',
-      fields: withEvidence.map((f) => ({ label: f.title, value: f.evidence.join('; ') })),
-    });
-  }
-
   sections.push({
     id: 'next',
     title: 'Next steps',
@@ -164,10 +139,13 @@ export function buildReport(inv: Investigation): Report {
       'Check whether privileged owner or admin accounts are multisigs or timelocks.',
       'Review who can upgrade any proxy, and whether upgrades are delayed.',
       'Confirm the liquidity pools on the exchange, and whether LP tokens are locked or burned.',
-      'Check the holder distribution on a block explorer with a full index.',
       'Read the source code and any audits. This report does not replace them.',
     ],
   });
+
+  if (inv.notes?.trim()) {
+    sections.push({ id: 'notes', title: 'Your notes', lines: inv.notes.trim().split('\n') });
+  }
 
   return { title, subtitle, sections };
 }
@@ -175,10 +153,7 @@ export function buildReport(inv: Investigation): Report {
 /** Plain text with no markup. Safe to paste into a document or ticket. */
 export function toPlainText(r: Report): string {
   const out: string[] = [];
-  const pad = Math.min(
-    24,
-    Math.max(12, ...r.sections.flatMap((s) => (s.fields ?? []).map((f) => f.label.length))),
-  );
+  const pad = Math.min(24, Math.max(12, ...r.sections.flatMap((s) => (s.fields ?? []).map((f) => f.label.length))));
   out.push(r.title, r.subtitle, '');
   for (const s of r.sections) {
     out.push(s.title.toUpperCase(), '-'.repeat(s.title.length), '');
@@ -190,8 +165,33 @@ export function toPlainText(r: Report): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 }
 
+/** Findings as CSV, for spreadsheets. */
+export function findingsCsv(inv: Investigation): string {
+  const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const rows = [['Title', 'Status', 'Severity', 'Category', 'Detail', 'Value'].join(',')];
+  for (const f of inv.findings) rows.push([f.title, f.status, f.severity, f.category, f.detail, f.value ?? ''].map(esc).join(','));
+  return rows.join('\n') + '\n';
+}
+
+/** Transaction check as plain text. */
+export function transactionText(t: TransactionReport): string {
+  const rows: ReportField[] = [
+    { label: 'Transaction', value: t.hash },
+    { label: 'Status', value: t.status },
+    { label: 'Block', value: t.blockNumber !== undefined ? String(t.blockNumber) : 'Not yet included' },
+    { label: 'Time', value: t.timestamp ? when(t.timestamp) : 'Unknown' },
+    { label: 'From', value: t.from },
+    { label: 'To', value: t.to ?? 'Contract creation' },
+    { label: 'Value', value: `${t.valueAvax} AVAX` },
+    { label: 'Fee', value: t.feeAvax ? `${t.feeAvax} AVAX` : 'Unknown' },
+    { label: 'Method', value: t.method ?? (t.selector ? `Unnamed (${t.selector})` : 'None') },
+  ];
+  if (t.createdContract) rows.push({ label: 'Created contract', value: t.createdContract });
+  return toPlainText({ title: 'Transaction check', subtitle: t.hash, sections: [{ id: 'tx', title: 'Details', fields: rows }] });
+}
+
 export function reportFileName(inv: Investigation): string {
-  const base = inv.kind === 'demo' ? 'sample' : shortAddress(inv.address).replace(/[^a-zA-Z0-9]/g, '');
+  const base = inv.kind === 'demo' ? 'sample' : inv.address.slice(0, 10);
   return `chainwitness-${base}`;
 }
 

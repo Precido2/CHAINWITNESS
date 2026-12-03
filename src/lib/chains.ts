@@ -1,11 +1,7 @@
-import type { Network } from './types';
-
 export const AVALANCHE_CHAIN_ID = 43114;
 
-export const DEFAULT_RPC: Record<Network, string> = {
-  avalanche: 'https://api.avax.network/ext/bc/C/rpc',
-  solana: 'https://api.mainnet-beta.solana.com',
-};
+/** Public default endpoint. Users can replace it in the advanced settings. */
+export const DEFAULT_RPC = 'https://api.avax.network/ext/bc/C/rpc';
 
 /** Known DEX factories and WAVAX on Avalanche C-Chain, used to look up liquidity pairs. */
 export const WAVAX = '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7';
@@ -16,30 +12,21 @@ export const DEX_FACTORIES = [
 
 const RPC_KEY = 'chainwitness.rpc';
 
-export type RpcOverrides = Partial<Record<Network, string>>;
-
-export function loadRpcOverrides(): RpcOverrides {
+export function loadCustomRpc(): string {
   try {
-    return JSON.parse(localStorage.getItem(RPC_KEY) ?? '{}') as RpcOverrides;
+    return (JSON.parse(localStorage.getItem(RPC_KEY) ?? '{}') as { url?: string }).url ?? '';
   } catch {
-    return {};
+    return '';
   }
 }
 
-export function saveRpcOverrides(o: RpcOverrides) {
-  localStorage.setItem(RPC_KEY, JSON.stringify(o));
+export function saveCustomRpc(url: string) {
+  if (!url) localStorage.removeItem(RPC_KEY);
+  else localStorage.setItem(RPC_KEY, JSON.stringify({ url }));
 }
 
-/**
- * Resolves the RPC endpoint. A user override wins. Otherwise Solana goes through the
- * backend proxy (/api/rpc/solana), because public Solana endpoints reject browser origins.
- * Node (tests and scripts) has no window, so it uses the public default directly.
- */
-export function rpcFor(network: Network, override?: string): string {
-  const custom = (override && override.trim()) || loadRpcOverrides()[network];
-  if (custom) return custom;
-  if (network === 'solana' && typeof window !== 'undefined') return `${window.location.origin}/api/rpc/solana`;
-  return DEFAULT_RPC[network];
+export function activeRpc(): string {
+  return loadCustomRpc() || DEFAULT_RPC;
 }
 
 export function isValidRpcUrl(url: string): boolean {

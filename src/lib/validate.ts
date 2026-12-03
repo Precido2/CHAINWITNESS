@@ -1,39 +1,32 @@
-import { PublicKey } from '@solana/web3.js';
 import { isAddress } from 'viem';
-import type { Network } from './types';
 
-export type AddressKind = { ok: true; network: Network } | { ok: false; error: string };
+export type InputKind = { ok: true; kind: 'address' | 'transaction' } | { ok: false; error: string };
 
-const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
-const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const TX_RE = /^0x[0-9a-fA-F]{64}$/;
 
-/** Detects which network an address belongs to. Returns an error when unknown. */
-export function detectNetwork(input: string, _preferred: Network): AddressKind {
+/** Accepts an Avalanche C-Chain address or transaction hash. Everything else gets a clear reason. */
+export function classifyInput(input: string): InputKind {
   const value = input.trim();
-  if (!value) return { ok: false, error: 'Enter an address to investigate.' };
-  if (value.startsWith('0x') || value.startsWith('0X')) {
-    if (!EVM_RE.test(value) || !isAddress(value, { strict: false })) {
-      return { ok: false, error: 'This looks like an EVM address but is malformed. Expected 0x followed by 40 hex characters.' };
+  if (!value) return { ok: false, error: 'Enter an address or transaction hash.' };
+  if (TX_RE.test(value)) return { ok: true, kind: 'transaction' };
+  if (/^0x[0-9a-fA-F]*$/i.test(value) && value.length === 66) return { ok: false, error: 'This transaction hash contains characters that are not hexadecimal.' };
+  if (/^0x/i.test(value)) {
+    if (value.length !== 42 || !isAddress(value, { strict: false })) {
+      return { ok: false, error: 'This is not a valid address. An address is 0x followed by 40 hex characters.' };
     }
-    return { ok: true, network: 'avalanche' };
+    return { ok: true, kind: 'address' };
   }
-  if (BASE58_RE.test(value)) {
-    try {
-      // Both on-curve wallets and off-curve PDAs/programs are valid Solana addresses.
-      new PublicKey(value);
-      return { ok: true, network: 'solana' };
-    } catch {
-      return { ok: false, error: 'Not a valid Solana address (base58 check failed).' };
-    }
-  }
-  return { ok: false, error: 'Unrecognised address format. Use a 0x… Avalanche C-Chain address or a base58 Solana address.' };
+  return { ok: false, error: 'Only Avalanche C-Chain addresses (0x…) and transaction hashes are supported.' };
 }
 
-export function normaliseAddress(input: string, network: Network): string {
-  const v = input.trim();
-  return network === 'avalanche' ? v.toLowerCase() : v;
+export function normaliseAddress(input: string): string {
+  return input.trim().toLowerCase();
 }
 
 export function shortAddress(a: string): string {
   return a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+}
+
+export function shortHash(h: string): string {
+  return h.length > 16 ? `${h.slice(0, 10)}…${h.slice(-6)}` : h;
 }

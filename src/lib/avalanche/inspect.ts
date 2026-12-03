@@ -1,7 +1,7 @@
 import { parseAbi, toFunctionSelector, zeroAddress, type Address, type PublicClient } from 'viem';
 import { DEX_FACTORIES, WAVAX } from '../chains';
 import type { ContractInfo, Finding, PoolInfo, Status, UnavailableCheck } from '../types';
-import { errorText, isRevert } from './client';
+import { isRevert } from './client';
 
 /** EIP-1967 storage slots. */
 const IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
@@ -55,7 +55,7 @@ async function tryRead<T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } 
   try {
     return { ok: true, value: await fn() };
   } catch (e) {
-    return { ok: false, absent: isRevert(e), reason: errorText(e) };
+    return { ok: false, absent: isRevert(e), reason: 'Could not be read right now.' };
   }
 }
 
@@ -89,12 +89,12 @@ export async function analyseContract(client: PublicClient, address: Address, co
   if (owner.ok) {
     contract.owner = owner.value;
     if (owner.value.toLowerCase() === zeroAddress) {
-      findings.push({ id: 'owner-renounced', title: 'Ownership renounced', detail: 'owner() returns the zero address, so no single owner account can call owner-only functions.', category: 'admin_privileges', status: 'Verified', severity: 'info', value: owner.value, evidence: ['eth_call owner()'] });
+      findings.push({ id: 'owner-renounced', title: 'Ownership renounced', detail: 'owner() returns the zero address, so no single owner account can call owner-only functions.', category: 'admin_privileges', status: 'Verified', severity: 'info', value: owner.value, evidence: ['Read from the contract'] });
     } else {
-      findings.push({ id: 'owner-set', title: 'Active owner account', detail: 'A single owner address controls owner-only functions. Check whether it is a multisig or an EOA, and what those functions can do.', category: 'admin_privileges', status: 'Verified', severity: 'medium', value: owner.value, evidence: ['eth_call owner()'] });
+      findings.push({ id: 'owner-set', title: 'Active owner account', detail: 'A single owner address controls owner-only functions. Check whether it is a multisig or an EOA, and what those functions can do.', category: 'admin_privileges', status: 'Verified', severity: 'medium', value: owner.value, evidence: ['Read from the contract'] });
     }
   } else if (owner.absent) {
-    findings.push({ id: 'owner-absent', title: 'No owner() function', detail: 'The contract does not expose owner(). Ownership may be handled by a different access-control scheme, so this is not proof of decentralisation.', category: 'admin_privileges', status: 'Inferred', severity: 'info', evidence: ['eth_call owner() reverted'] });
+    findings.push({ id: 'owner-absent', title: 'No owner() function', detail: 'The contract does not expose owner(). Ownership may be handled by a different access-control scheme, so this is not proof of decentralisation.', category: 'admin_privileges', status: 'Inferred', severity: 'info', evidence: ['Owner function not present'] });
   } else {
     unavailable.push({ id: 'owner', title: 'Owner', reason: owner.reason });
   }
@@ -110,7 +110,7 @@ export async function analyseContract(client: PublicClient, address: Address, co
       category: 'admin_privileges',
       status: 'Verified',
       severity: paused.value ? 'high' : 'low',
-      evidence: ['eth_call paused()'],
+      evidence: ['Read from the contract'],
     });
   } else if (!paused.absent) {
     unavailable.push({ id: 'paused', title: 'Pause state', reason: paused.reason });
@@ -126,9 +126,9 @@ export async function analyseContract(client: PublicClient, address: Address, co
     contract.isProxy = !!impl;
     contract.implementation = impl;
     if (impl) {
-      findings.push({ id: 'proxy', title: 'Upgradeable proxy (EIP-1967)', detail: 'The contract forwards calls to an implementation that can be replaced. The logic can change after you review it. Upgrade rights are the key risk.', category: 'contract_security', status: 'Verified', severity: 'high', value: impl, evidence: [`getStorageAt ${IMPLEMENTATION_SLOT.slice(0, 10)}…`] });
+      findings.push({ id: 'proxy', title: 'Upgradeable proxy (EIP-1967)', detail: 'The contract forwards calls to an implementation that can be replaced. The logic can change after you review it. Upgrade rights are the key risk.', category: 'contract_security', status: 'Verified', severity: 'high', value: impl, evidence: ['Proxy storage check'] });
     } else {
-      findings.push({ id: 'proxy-none', title: 'Not an EIP-1967 proxy', detail: 'The implementation storage slot is empty. This does not rule out other upgrade patterns.', category: 'contract_security', status: 'Inferred', severity: 'info', evidence: ['getStorageAt EIP-1967 implementation slot'] });
+      findings.push({ id: 'proxy-none', title: 'Not an EIP-1967 proxy', detail: 'The implementation storage slot is empty. This does not rule out other upgrade patterns.', category: 'contract_security', status: 'Inferred', severity: 'info', evidence: ['Proxy storage check'] });
     }
   } else {
     unavailable.push({ id: 'proxy', title: 'Proxy / upgradeability', reason: implRaw.reason });
@@ -151,7 +151,7 @@ export async function analyseContract(client: PublicClient, address: Address, co
 
   const addPriv = (id: string, title: string, fns: string[], severity: Finding['severity'], detail: string, category: Finding['category']) => {
     if (fns.length === 0) return;
-    findings.push({ id, title, detail, category, status: 'Inferred', severity, value: fns.join(', '), evidence: ['bytecode 4-byte selector scan (PUSH4)'] });
+    findings.push({ id, title, detail, category, status: 'Inferred', severity, value: fns.join(', '), evidence: ['Matched in the contract code'] });
   };
   addPriv('mint', 'Mint capability', mintFns, 'high', 'A mint function is present, so the supply may increase after you buy. Check who can call it.', 'admin_privileges');
   addPriv('blacklist', 'Blacklist / address restriction', blacklistFns, 'high', 'Functions exist that can restrict specific addresses. Holders could be blocked from selling.', 'admin_privileges');
@@ -197,16 +197,16 @@ export async function analyseContract(client: PublicClient, address: Address, co
         });
       } catch (e) {
         anyError = true;
-        liqNote = errorText(e);
+        liqNote = 'A pool lookup did not complete.';
       }
     }
     if (pools.length > 0) {
       liqStatus = 'Verified';
-      liqNote = `Found ${pools.length} WAVAX pair(s) on checked factories. Reserves are a snapshot, and liquidity can be removed at any time.`;
+      liqNote = `Found ${pools.length} WAVAX pair(s) on checked exchanges. Reserves are a snapshot, and liquidity can be removed at any time.`;
       const thin = pools.some((p) => BigInt(p.reserveQuote) < 50n * 10n ** 18n);
-      findings.push({ id: 'liq-pools', title: `${pools.length} WAVAX pool(s) found`, detail: liqNote, category: 'liquidity', status: 'Verified', severity: 'info', value: pools.map((p) => `${p.dex}: ${p.pair}`).join('; '), evidence: pools.map((p) => `getPair ${p.dex} → ${p.pair}`) });
+      findings.push({ id: 'liq-pools', title: `${pools.length} WAVAX pool(s) found`, detail: liqNote, category: 'liquidity', status: 'Verified', severity: 'info', value: pools.map((p) => `${p.dex}: ${p.pair}`).join('; '), evidence: pools.map((p) => `Pair found on ${p.dex}`) });
       if (thin) {
-        findings.push({ id: 'liq-thin', title: 'Thin WAVAX liquidity', detail: 'At least one pool holds less than 50 WAVAX. Small sells can move the price sharply.', category: 'liquidity', status: 'Inferred', severity: 'high', evidence: pools.map((p) => `${p.pair} reserveWAVAX=${p.reserveQuote}`) });
+        findings.push({ id: 'liq-thin', title: 'Thin WAVAX liquidity', detail: 'At least one pool holds less than 50 WAVAX. Small sells can move the price sharply.', category: 'liquidity', status: 'Inferred', severity: 'high', evidence: pools.map((p) => `Reserve below threshold on ${p.dex}`) });
       }
     } else if (anyError) {
       liqStatus = 'Unavailable';
@@ -214,8 +214,8 @@ export async function analyseContract(client: PublicClient, address: Address, co
       unavailable.push({ id: 'liquidity', title: 'Liquidity pools', reason: liqNote });
     } else {
       liqStatus = 'Inferred';
-      liqNote = 'No WAVAX pair on the checked factories (Trader Joe v1, Pangolin). Other DEXes or other quote tokens are not covered.';
-      findings.push({ id: 'liq-none', title: 'No WAVAX pool on checked DEXes', detail: liqNote, category: 'liquidity', status: 'Inferred', severity: 'medium', evidence: DEX_FACTORIES.map((f) => `getPair(${f.name})=0x0`) });
+      liqNote = 'No WAVAX pair on the checked exchanges (Trader Joe v1, Pangolin). Other DEXes or other quote tokens are not covered.';
+      findings.push({ id: 'liq-none', title: 'No WAVAX pool on checked DEXes', detail: liqNote, category: 'liquidity', status: 'Inferred', severity: 'medium', evidence: DEX_FACTORIES.map((f) => `No pair on ${f.name}`) });
     }
   } else {
     liqNote = 'Not a fungible token, so liquidity pools were not checked.';
@@ -224,9 +224,9 @@ export async function analyseContract(client: PublicClient, address: Address, co
 
   // ---- Checks the public RPC cannot answer ----
   unavailable.push(
-    { id: 'creator', title: 'Contract creator and deployer history', reason: 'Requires an explorer index. Standard RPC cannot find the creating transaction without a full scan.' },
-    { id: 'holders', title: 'Holder concentration', reason: 'A full holder list needs every Transfer event since deployment. Public RPC limits make this unreliable without an indexer, so no estimate is shown.' },
-    { id: 'source-verification', title: 'Verified source code', reason: 'Source verification status is an explorer feature, not available over RPC.' },
+    { id: 'creator', title: 'Contract creator and deployer history', reason: 'Not available from on-chain data alone. Needs an indexed transaction history.' },
+    { id: 'holders', title: 'Holder concentration', reason: 'A complete holder list is not available from on-chain data alone, so no estimate is shown.' },
+    { id: 'source-verification', title: 'Verified source code', reason: 'Source verification is not checked in this version.' },
   );
 
   return { contract, findings, unavailable, pools, liquidityStatus: liqStatus, liquidityNote: liqNote };

@@ -23,7 +23,6 @@ export interface ChatTurn {
 export interface ChatReply {
   reply: string;
   fallback: boolean;
-  model?: string;
 }
 
 const SYSTEM_RULES = `You are the ChainWitness Investigator. You explain on-chain investigation results to a user in plain English.
@@ -48,7 +47,7 @@ export async function answerWithModel(inv: EvidenceInvestigation, question: stri
   const messages = [...history.slice(-8), { role: 'user' as const, content: question }];
   const res = await client.messages.create({ model, max_tokens: 700, system, messages });
   const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('\n').trim();
-  return { reply: text || 'The model returned no text. Try rephrasing the question.', fallback: false, model };
+  return { reply: text || 'No answer was produced. Try rephrasing the question.', fallback: false };
 }
 
 /** Keeps the evidence payload bounded so the prompt stays small. */
@@ -84,7 +83,7 @@ const TOPICS: { match: RegExp; label: string; pick: (f: EvidenceInvestigation['f
 
 export function answerFromEvidence(inv: EvidenceInvestigation, question: string): ChatReply {
   const topic = TOPICS.find((t) => t.match.test(question));
-  const header = 'AI is not configured on this server (no ANTHROPIC_API_KEY). Answering from the evidence directly:\n\n';
+  const header = '';
   if (!topic) {
     const list = inv.findings.filter((f) => f.status !== 'Unavailable').slice(0, 6).map((f) => `• ${f.title} [${f.status}]`).join('\n');
     return {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Send } from 'lucide-react';
 import { askInvestigator } from '../lib/api';
 import type { ChatMessage, Investigation } from '../lib/types';
 import { SectionTitle, Spinner } from './ui';
@@ -9,7 +10,7 @@ export default function ChatPanel({ investigation }: { investigation: Investigat
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
-      content: 'Ask about this address. Answers use only the evidence in this report. If the evidence is not enough, the answer says so.',
+      content: 'Ask about this address. Answers come only from this report, and I will say when the report does not cover a question.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -32,7 +33,6 @@ export default function ChatPanel({ investigation }: { investigation: Investigat
     try {
       const r = await askInvestigator(investigation, q, history);
       setMessages((m) => [...m, { role: 'assistant', content: r.reply, fallback: r.fallback }]);
-      if (r.error) setError(r.error);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -50,25 +50,31 @@ export default function ChatPanel({ investigation }: { investigation: Investigat
       <SectionTitle>
         <span id="chat-heading">Ask about this report</span>
       </SectionTitle>
-      <div className="max-h-80 space-y-4 overflow-y-auto pr-1" aria-live="polite">
+      <div className="max-h-96 space-y-4 overflow-y-auto pr-1" aria-live="polite">
         {messages.map((m, i) =>
           m.role === 'user' ? (
-            <p key={i} className="ml-8 rounded-md bg-line/60 px-3 py-2 text-sm">{m.content}</p>
+            <p key={i} className="ml-10 rounded-lg bg-white/[0.05] px-3.5 py-2.5 text-sm">{m.content}</p>
           ) : (
-            <div key={i} className="border-l-2 border-line-strong pl-3 text-sm leading-relaxed whitespace-pre-wrap text-text/90">
+            <div key={i} className="mr-6 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-text/90">
               {m.content}
-              {m.fallback && <div className="mt-1.5 text-xs text-muted">Answered from the evidence directly. AI is not configured.</div>}
+              {m.fallback && <div className="mt-2 text-xs text-muted">Answered from the report data.</div>}
             </div>
           ),
         )}
-        {busy && <div className="flex items-center gap-2 text-sm text-muted"><Spinner /> Checking the evidence</div>}
+        {busy && <div className="flex items-center gap-2 text-sm text-muted"><Spinner /> Checking the report</div>}
         <div ref={endRef} />
       </div>
-      {error && <p className="mt-3 text-xs text-warn">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-warn">{error}</p>}
 
       <div className="mt-4 flex flex-wrap gap-1.5">
         {SUGGESTED.map((s) => (
-          <button key={s} type="button" disabled={busy} onClick={() => send(s)} className="rounded border border-line-strong px-2.5 py-1 text-xs text-muted transition-colors hover:text-text disabled:opacity-40">
+          <button
+            key={s}
+            type="button"
+            disabled={busy}
+            onClick={() => send(s)}
+            className="rounded-full border border-line-strong px-3 py-1 text-xs text-muted transition-colors hover:border-accent/50 hover:text-text disabled:opacity-40"
+          >
             {s}
           </button>
         ))}
@@ -84,7 +90,9 @@ export default function ChatPanel({ investigation }: { investigation: Investigat
           maxLength={1000}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button type="submit" disabled={busy || !input.trim()} className="btn btn-primary h-10">Ask</button>
+        <button type="submit" disabled={busy || !input.trim()} className="btn btn-primary h-10 w-10 px-0" aria-label="Send question">
+          <Send size={15} />
+        </button>
       </form>
     </section>
   );

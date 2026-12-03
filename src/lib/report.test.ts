@@ -18,8 +18,8 @@ describe('plain text report', () => {
     }
   });
 
-  it('marks the demo as synthetic', () => {
-    expect(toPlainText(buildReport(DEMO_INVESTIGATION))).toContain('Synthetic demo');
+  it('marks the sample as not real', () => {
+    expect(toPlainText(buildReport(DEMO_INVESTIGATION))).toContain('Sample. Not a real investigation.');
   });
 });
 
